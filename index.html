@@ -73,6 +73,16 @@
     .day-chip { flex-shrink: 0; padding: 8px 14px; background: var(--bg2); border: 1px solid #333; border-radius: 20px; font-size: 13px; cursor: pointer; color: var(--text2); transition: all 0.2s; white-space: nowrap; }
     .day-chip.active { background: var(--accent); color: #000; border-color: var(--accent); font-weight: 700; }
     .day-chip.rest { opacity: 0.4; }
+    .rot-card { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: var(--bg2); color: var(--text); border: none; border-left: 4px solid #888; border-radius: var(--radius); padding: 16px; margin-bottom: 10px; cursor: pointer; font-family: inherit; }
+    .rot-card:active { background: var(--bg3); }
+    .rot-main { flex: 1; min-width: 0; }
+    .rot-name { font-size: 20px; font-weight: 800; }
+    .rot-sub { font-size: 13px; color: var(--text2); margin-top: 3px; }
+    .rot-days { text-align: center; min-width: 58px; flex-shrink: 0; font-size: 12px; color: var(--text2); }
+    .rot-days b { display: block; font-size: 26px; line-height: 1.1; color: var(--text); }
+    .rot-alt { display: block; margin: -4px 0 12px auto; background: none; border: none; color: var(--text2); font-size: 13px; text-decoration: underline; padding: 6px 8px; cursor: pointer; font-family: inherit; }
+    .rot-warn { background: #ffa50218; border: 1px solid #ffa50255; color: #ffc65c; border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px; font-size: 14px; font-weight: 700; }
+    .rot-back { background: var(--bg2); border: 1px solid #333; color: var(--text2); border-radius: 20px; padding: 9px 16px; font-size: 13px; font-weight: 700; cursor: pointer; margin-bottom: 12px; font-family: inherit; }
     .history-item { background: var(--bg2); border-radius: var(--radius); padding: 14px; margin-bottom: 10px; border: 1px solid transparent; transition: border-color 0.2s; }
     .history-item:hover { border-color: #444; }
     .history-header { display: flex; justify-content: space-between; align-items: flex-start; cursor: pointer; }
@@ -416,15 +426,17 @@ const CopiaNube=(()=>{
 })();
 </script>
 <script>
+// Rotación sin días de la semana: cada uno elige según la gente que haya. La clave (0-6) es solo el
+// identificador de la sesión, el que guarda el historial en `dow`: no cambiarla. `group` junta las que se alternan.
 const DEFAULT_PLAN = {
   "0": {
-    "name": "Domingo",
+    "name": "Descanso",
     "type": "rest",
     "label": "Descanso Total",
     "color": "#bf5af2"
   },
   "1": {
-    "name": "Lunes",
+    "name": "Cardio",
     "type": "cardio",
     "label": "Cardio Intervalos en Cinta",
     "duration": 40,
@@ -457,7 +469,8 @@ const DEFAULT_PLAN = {
     ]
   },
   "2": {
-    "name": "Martes",
+    "name": "Pierna A",
+    "group": "Pierna",
     "type": "workout",
     "label": "Pierna A",
     "duration": 50,
@@ -513,7 +526,8 @@ const DEFAULT_PLAN = {
     ]
   },
   "3": {
-    "name": "Miércoles",
+    "name": "Torso",
+    "group": "Torso",
     "type": "workout",
     "label": "Torso Fuerza + Volumen",
     "duration": 50,
@@ -588,7 +602,8 @@ const DEFAULT_PLAN = {
     ]
   },
   "4": {
-    "name": "Jueves",
+    "name": "Push",
+    "group": "Push",
     "type": "workout",
     "label": "Push Pecho + Hombros + Tríceps",
     "duration": 55,
@@ -649,7 +664,8 @@ const DEFAULT_PLAN = {
     ]
   },
   "5": {
-    "name": "Viernes",
+    "name": "Pull",
+    "group": "Pull",
     "type": "workout",
     "label": "Pull Espalda + Bíceps",
     "duration": 60,
@@ -718,10 +734,11 @@ const DEFAULT_PLAN = {
     ]
   },
   "6": {
-    "name": "Sábado",
+    "name": "Pierna B",
+    "group": "Pierna",
     "type": "workout",
-    "label": "Pierna B + Hombros",
-    "duration": 65,
+    "label": "Pierna B",
+    "duration": 60,
     "color": "#e8ff47",
     "warmup": "5 min bici + movilidad de cadera + 2 series de aproximación de hack squat",
     "exercises": [
@@ -769,15 +786,6 @@ const DEFAULT_PLAN = {
         "tip": "De pie con la rodilla estirada y las puntas un poco hacia fuera. Baja hasta el máximo estiramiento. Al fallar, sigue con medias repeticiones desde abajo hasta no poder más."
       },
       {
-        "name": "Elevaciones laterales",
-        "type": "acabado",
-        "sets": 3,
-        "reps": "15-20",
-        "rest": 60,
-        "unit": "kg",
-        "tip": "Sube con el meñique ligeramente arriba. En polea: cable a la altura de la rodilla e inclínate hacia la polea."
-      },
-      {
         "name": "Abdominales",
         "type": "core",
         "sets": 3,
@@ -789,7 +797,7 @@ const DEFAULT_PLAN = {
     ]
   }
 };
-const PLAN_VERSION = 'recomp-2026-12a';
+const PLAN_VERSION = 'recomp-2026-12b';
 let PLAN = (() => {
   try {
     const p = localStorage.getItem('gymtracker_plan');
@@ -961,7 +969,7 @@ function saveTempSession() { if(tempSession)localStorage.setItem('gymtracker_tem
 function clearTempSession() { tempSession=null; localStorage.removeItem('gymtracker_temp'); }
 let tempSession=null, currentPage='Hoy', chartInstances={}, editingSessionIdx=null, editingNewSession=null;
 const PAGES_ORDER=['Hoy','Historial','Progreso','Config'];
-let hoyRenderedDow=null, hoyNeedsRender=true;
+let hoyRenderedOn=null, hoyNeedsRender=true; // fecha en que se pintó «Hoy»
 function invalidateHoy(){hoyNeedsRender=true;}
 function goPage(name,swipeDir) {
   if(currentPage==='Hoy'&&name!=='Hoy'&&autoSaveTimer&&tempSession){
@@ -975,55 +983,98 @@ function goPage(name,swipeDir) {
   pageEl.classList.add('active');
   if(swipeDir){pageEl.classList.add('slide-'+swipeDir);setTimeout(()=>pageEl.classList.remove('slide-right','slide-left'),250);}
   document.querySelectorAll('.nav-btn')[PAGES_ORDER.indexOf(name)].classList.add('active');
-  const todayDow=new Date().getDay();
   if(name==='Hoy'){
-    if(hoyNeedsRender||hoyRenderedDow!==todayDow){renderHoy();hoyRenderedDow=todayDow;hoyNeedsRender=false;}
+    if(hoyNeedsRender||hoyRenderedOn!==formatDate(new Date())){renderHoy();hoyNeedsRender=false;}
     else{updateRestTimerUI();}
   }
   if(name==='Historial')renderHistorial();
   if(name==='Progreso')renderProgreso();
   if(name==='Config')renderConfig();
 }
+// ── Qué toca hoy ──
+const MAX_SIN_PIERNA=3; // sesiones seguidas sin pierna antes de avisar
+const MIN_SERIES=3;     // con menos series apuntadas, la sesión no cuenta (se tocó por error)
+function sesionCuenta(s){return s.exercises.reduce((n,e)=>n+e.sets.filter(x=>x.done||x.kg||x.value).length,0)>=MIN_SERIES;}
+function grupoDe(plan){return plan.group||plan.label;}
+// Grupos de la rotación, el que más días lleva sin hacerse primero. `dias` es null si no se ha hecho nunca.
+function rotacion(data){
+  const hoy=formatDate(new Date());
+  const hechas=data.sessions.filter(s=>PLAN[s.dow]&&PLAN[s.dow].type==='workout'&&sesionCuenta(s))
+    .sort((a,b)=>b.date.localeCompare(a.date)||b.time.localeCompare(a.time));
+  const grupos=[];
+  Object.entries(PLAN).forEach(([k,p])=>{
+    if(p.type!=='workout')return;
+    let g=grupos.find(x=>x.name===grupoDe(p));
+    if(!g){g={name:grupoDe(p),claves:[]};grupos.push(g);}
+    g.claves.push(parseInt(k));
+  });
+  grupos.forEach(g=>{
+    const ultima=hechas.find(s=>g.claves.includes(s.dow));
+    g.dias=ultima?Math.max(0,Math.round((Date.parse(hoy)-Date.parse(ultima.date))/86400000)):null;
+    // Si hay varias (Pierna A y B), toca la siguiente a la última; si es de hoy, esa misma
+    const i=ultima?g.claves.indexOf(ultima.dow):-1;
+    g.toca=g.dias===0?ultima.dow:g.claves[(i+1)%g.claves.length];
+    g.sesionesSin=hechas.findIndex(s=>g.claves.includes(s.dow));
+    if(g.sesionesSin<0)g.sesionesSin=hechas.length;
+    g.urge=g.name==='Pierna'&&g.sesionesSin>=MAX_SIN_PIERNA;
+  });
+  const espera=g=>g.dias===null?Infinity:g.dias;
+  return grupos.sort((a,b)=>b.urge-a.urge||(espera(a)===espera(b)?0:espera(b)-espera(a)));
+}
+// Lo elegido vale solo para hoy: mañana se vuelve a la lista
+function guardarElegida(que){sessionStorage.setItem('gymtracker_selectedDay',formatDate(new Date())+'|'+que);}
+function sesionElegida(){
+  const [fecha,que]=(sessionStorage.getItem('gymtracker_selectedDay')||'').split('|');
+  if(fecha===formatDate(new Date()))return que==='lista'?null:parseInt(que);
+  return tempSession?tempSession.dow:null; // sesión a medias de hoy: se sigue por donde iba
+}
+function verLista(){guardarElegida('lista');renderHoy();window.scrollTo(0,0);}
+function elegirSesion(dow){renderHoy(dow);window.scrollTo(0,0);}
+function renderLista(){
+  const data=getData(),grupos=rotacion(data),urge=grupos.find(g=>g.urge);
+  let html='<div class="card-title" style="margin:4px 2px 10px">¿Qué toca?</div>';
+  if(tempSession&&PLAN[tempSession.dow]){const p=PLAN[tempSession.dow];html+=`<button class="rot-card" style="border-left-color:${p.color};background:${p.color}20" onclick="elegirSesion(${tempSession.dow})"><div class="rot-main"><div class="rot-name">▶ Seguir con ${p.name}</div><div class="rot-sub">La tienes a medias</div></div></button>`;}
+  if(urge)html+=`<div class="rot-warn">⚠️ ${urge.sesionesSin} sesiones seguidas sin pierna. Hoy, ${PLAN[urge.toca].name}.</div>`;
+  grupos.forEach(g=>{
+    const p=PLAN[g.toca];
+    const dias=g.dias===null?'<b>–</b>sin hacer':g.dias===0?'<b>✅</b>hoy':`<b>${g.dias}</b>${g.dias===1?'día':'días'}`;
+    html+=`<button class="rot-card" style="border-left-color:${p.color}" onclick="elegirSesion(${g.toca})"><div class="rot-main"><div class="rot-name">${g.claves.length>1?p.name:g.name}</div><div class="rot-sub">~${p.duration} min · ${p.exercises.length} ejercicios</div></div><div class="rot-days">${dias}</div></button>`;
+    if(g.dias!==0)g.claves.filter(k=>k!==g.toca).forEach(k=>{html+=`<button class="rot-alt" onclick="elegirSesion(${k})">Mejor ${PLAN[k].name}</button>`;});
+  });
+  Object.entries(PLAN).forEach(([k,p])=>{if(p.type!=='workout'&&p.exercises)html+=`<button class="rot-card" style="border-left-color:${p.color};padding:12px 16px;opacity:0.8" onclick="elegirSesion(${k})"><div class="rot-main"><div style="font-size:15px;font-weight:700">${p.name}</div><div class="rot-sub">Extra, si te apetece · ~${p.duration} min</div></div></button>`;});
+  return html;
+}
 function renderHoy(dayOverride) {
   const now=new Date();
-  let todayDow;
 
   // Si hay un autoguardado pendiente y tempSession activa, ejecutar autoguardado inmediatamente
   if(autoSaveTimer && tempSession) {
     clearTimeout(autoSaveTimer);
     doAutoSave(tempSession.dow);
   }
+  // Una sesión a medias de otro día ya está en el historial: no se vuelve a sacar marcada
+  if(tempSession&&tempSession.date!==formatDate(now))clearTempSession();
 
-  if(dayOverride !== undefined) {
-    // Usuario seleccionó un día específico, guardarlo para mantener la vista
-    todayDow = dayOverride;
-    sessionStorage.setItem('gymtracker_selectedDay', dayOverride);
-  } else {
-    // Restaurar el día guardado si existe, sino usar hoy
-    const savedDay = sessionStorage.getItem('gymtracker_selectedDay');
-    todayDow = savedDay !== null ? parseInt(savedDay) : now.getDay();
-  }
-
-  const plan=PLAN[todayDow], dateStr=formatDate(now);
+  if(dayOverride!==undefined)guardarElegida(dayOverride);
+  const todayDow=sesionElegida(),plan=PLAN[todayDow],dateStr=formatDate(now);
   document.getElementById('headerSub').textContent=formatDateLong(now);
+  hoyRenderedOn=dateStr;
   const page=document.getElementById('pageHoy'); let html='';
-  html+='<div class="day-selector">';
-  for(let i=1;i<=6;i++){const d=PLAN[i];html+=`<div class="day-chip ${i===todayDow?'active':''}${d.type==='rest'?' rest':''}" onclick="renderHoy(${i})">${d.name}<br><small style="font-size:10px;opacity:0.8">${d.label.split(' ')[0]}</small></div>`;}
-  const d0=PLAN[0];html+=`<div class="day-chip ${0===todayDow?'active':''}${d0.type==='rest'?' rest':''}" onclick="renderHoy(0)">${d0.name}<br><small style="font-size:10px;opacity:0.8">${d0.label.split(' ')[0]}</small></div></div>`;
-  if(plan.type==='rest'){html+=`<div class="card" style="text-align:center;padding:40px 20px"><div style="font-size:48px;margin-bottom:12px">😴</div><div style="font-size:20px;font-weight:800;margin-bottom:8px">Descanso Total</div><div style="font-size:14px;color:var(--text2)">El descanso también es entrenamiento.<br>Recupera y vuelve mañana más fuerte.</div></div>`;page.innerHTML=html;return;}
-  html+=`<div class="card" style="border-left:3px solid ${plan.color}"><div class="day-badge" style="background:${plan.color}">${plan.name}</div><div class="workout-title">${plan.label}</div><div class="workout-meta">⏱ ~${plan.duration} min &nbsp;·&nbsp; ${plan.exercises.length} ejercicios</div></div>`;
+  const enLista=!plan||!plan.exercises;
+  if(enLista)html+=renderLista();
+  else html+=`<button class="rot-back" onclick="verLista()">← Elegir otra</button><div class="card" style="border-left:3px solid ${plan.color}"><div class="workout-title">${plan.label}</div><div class="workout-meta">⏱ ~${plan.duration} min &nbsp;·&nbsp; ${plan.exercises.length} ejercicios</div></div>`;
   const phase=getCurrentPhase();
-  if(dayOverride===undefined){
+  if(enLista){
     if(phase){const pct=phaseProgress(phase);html+=`<div class="phase-card" style="background:${phase.color}20;border:1px solid ${phase.color}50;color:${phase.color}"><div class="phase-label">Fase actual</div><div class="phase-name" style="color:#fff">${phase.name}</div><div class="phase-row"><span class="phase-pill">${phase.kcal}</span><span class="phase-pill">${phase.protein}</span></div><div class="phase-tip" style="color:var(--text2)">${phase.tip}</div><div class="phase-progress-bar"><div class="phase-progress-fill" style="width:${pct}%"></div></div><div class="phase-progress-label"><span>${phase.start.slice(5).replace('-','/')}</span><span>${pct}%</span><span>${phase.end.slice(5).replace('-','/')}</span></div></div>`;}
   }
+  if(enLista){page.innerHTML=html;updateRestTimerUI();return;}
   html+=`<div class="warmup-box"><div class="wlabel">🔥 Calentamiento</div><p>${plan.warmup}</p></div>`;
   const data=getData(), existingToday=data.sessions.find(s=>s.date===dateStr&&s.dow===todayDow);
   const hasTempForToday=tempSession&&tempSession.dow===todayDow;
-  if(existingToday&&!hasTempForToday){html+=`<div class="card" style="text-align:center;background:#2ed57310;border:1px solid #2ed57340"><div style="font-size:24px;margin-bottom:6px">✅</div><div style="font-size:16px;font-weight:700;color:var(--green)">Sesión completada</div><div style="font-size:13px;color:var(--text2);margin-top:4px">Registrada hoy a las ${existingToday.time}</div></div>`;html+=`<button class="btn-secondary" onclick="startSession(${todayDow},true)">Registrar otra sesión</button>`;}
+  if(existingToday&&!hasTempForToday){html+=`<div class="card" style="text-align:center;background:#2ed57310;border:1px solid #2ed57340"><div style="font-size:24px;margin-bottom:6px">✅</div><div style="font-size:16px;font-weight:700;color:var(--green)">Sesión completada</div><div style="font-size:13px;color:var(--text2);margin-top:4px">Registrada hoy a las ${existingToday.time}</div></div>`;html+=`<button class="btn-secondary" onclick="editSession(${data.sessions.indexOf(existingToday)})">✏️ Corregir esta sesión</button>`;}
   else{plan.exercises.forEach((ex,i)=>{html+=renderExerciseInput(ex,i,todayDow,false);});html+=`<div class="autosave-badge" id="autosaveBadge">✓ Guardado automáticamente</div><button class="btn-finish" onclick="saveSession(${todayDow})">💾 Guardar Sesión</button>`;}
   page.innerHTML=html;
   if(typeof HR!=='undefined')HR.update();
-  hoyRenderedDow=todayDow;
   if(tempSession&&tempSession.dow===todayDow)restoreTempInputs(todayDow);
   updateRestTimerUI();
   // Reiniciar rAF si el timer sigue activo y se paró (p.ej. tras reload)
@@ -1110,7 +1161,7 @@ function renderExerciseInput(ex,idx,dow,small){
   return html+`</div>`;
 }
 function onSetChange(dow,exIdx,setIdx){
-  if(!tempSession||tempSession.dow!==dow)tempSession={dow,data:{}};
+  if(!tempSession||tempSession.dow!==dow)tempSession={dow,date:formatDate(new Date()),data:{}};
   const plan=PLAN[dow],ex=plan.exercises[exIdx];
   const isWeightEx=(ex.unit==='kg'||ex.unit==='kg+')&&ex.type!=='core'&&ex.type!=='cardio'&&ex.type!=='movilidad'&&ex.type!=='isometrico';
 
@@ -1145,7 +1196,7 @@ function toggleDone(dow,exIdx,setIdx){
   }
 
   // Guardar tanto el estado done como los valores actuales
-  if(!tempSession||tempSession.dow!==dow)tempSession={dow,data:{}};
+  if(!tempSession||tempSession.dow!==dow)tempSession={dow,date:formatDate(new Date()),data:{}};
   const key=`${exIdx}_${setIdx}`;
   if(!tempSession.data[key])tempSession.data[key]={};
 
@@ -1352,12 +1403,17 @@ document.addEventListener('visibilitychange',function(){
     }
   }
 });
+// La app se queda abierta de un día para otro: al volver, que «Hoy» sea de hoy
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&currentPage==='Hoy'&&hoyRenderedOn&&hoyRenderedOn!==formatDate(new Date()))renderHoy();});
 let autoSaveTimer=null;
 function scheduleAutoSave(dow){
   clearTimeout(autoSaveTimer);
   autoSaveTimer=setTimeout(()=>doAutoSave(dow),2000);
 }
 function doAutoSave(dow){
+  autoSaveTimer=null;
+  // Si la sesión ya no está en pantalla no hay nada que leer: guardaría ceros encima de lo hecho
+  if(!document.getElementById(`done_${dow}_0_0`))return;
   const plan=PLAN[dow],now=new Date(),dateStr=formatDate(now),timeStr=now.toTimeString().slice(0,5);
   const exercises=plan.exercises.map((ex,exIdx)=>{
     const isWeightEx=(ex.unit==='kg'||ex.unit==='kg+')&&ex.type!=='core'&&ex.type!=='cardio'&&ex.type!=='movilidad'&&ex.type!=='isometrico';
@@ -1431,8 +1487,9 @@ function saveSession(dow){
   const existingIdx=data.sessions.findIndex(s=>s.date===dateStr&&s.dow===dow);
   if(existingIdx>=0){data.sessions[existingIdx]=session;}else{data.sessions.unshift(session);}
   data.sessions.sort((a,b)=>b.date.localeCompare(a.date)||b.time.localeCompare(a.time));
+  clearTimeout(autoSaveTimer);autoSaveTimer=null;
   saveData(data);clearTempSession();
-  showToast('✅ Sesión guardada','success');setTimeout(()=>renderHoy(dow),600);
+  showToast('✅ Sesión guardada','success');setTimeout(verLista,600);
 }
 let calendarMonth=null,selectedCalDate=null;
 function renderHistorial(){
@@ -1475,16 +1532,10 @@ function buildCalendarHTML(data){
         html+=renderSessionCard(session,globalIdx,data);
       });
     }
-    const selDow=new Date(selectedCalDate+'T12:00:00').getDay();
-    const selPlan=PLAN[selDow];
-    if(selPlan&&selPlan.type==='workout'){
-      html+=`<button onclick="openAddSessionPage('${selectedCalDate}')" style="width:100%;margin-top:8px;background:var(--bg2);border:1px dashed #444;color:var(--text2);padding:14px;border-radius:14px;font-size:15px;font-weight:700;cursor:pointer">➕ Añadir sesión este día</button>`;
-    }else{
-      html+=`<div style="margin-top:8px"><div style="text-align:center;padding:12px;color:#555;font-size:13px">😴 Día de descanso — ¿entrenaste igualmente?</div>`;
-      html+=`<div style="display:flex;flex-wrap:wrap;gap:8px;padding:0 4px 8px">`;
-      Object.entries(PLAN).forEach(([d,p])=>{if(p.type==='workout')html+=`<button onclick="openAddSessionPage('${selectedCalDate}',${d})" style="flex:1;min-width:calc(50% - 4px);background:${p.color}20;border:1px solid ${p.color}40;color:#fff;padding:10px 8px;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer">${p.label}</button>`;});
-      html+=`</div></div>`;
-    }
+    html+=`<div style="margin-top:8px"><div style="text-align:center;padding:12px;color:var(--text2);font-size:13px">➕ ¿Qué hiciste este día?</div>`;
+    html+=`<div style="display:flex;flex-wrap:wrap;gap:8px;padding:0 4px 8px">`;
+    Object.entries(PLAN).forEach(([d,p])=>{if(p.exercises)html+=`<button onclick="openAddSessionPage('${selectedCalDate}',${d})" style="flex:1;min-width:calc(50% - 4px);background:${p.color}20;border:1px solid ${p.color}40;color:#fff;padding:10px 8px;border-radius:10px;font-size:12px;font-weight:700;cursor:pointer">${p.name}</button>`;});
+    html+=`</div></div>`;
     html+=`</div>`;
   }
   return html;
@@ -1621,11 +1672,9 @@ function saveEditedSession(){
   showToast('✅ Sesión actualizada','success');
   renderHistorial();
 }
-function openAddSessionPage(dateStr,dowOverride){
-  const date=new Date(dateStr+'T12:00:00');
-  const dow=dowOverride!==undefined?parseInt(dowOverride):date.getDay();
-  const plan=PLAN[dow];
-  if(!plan||plan.type==='rest'){showToast('Sin plan de ejercicios para ese día','');return;}
+function openAddSessionPage(dateStr,clave){
+  const dow=parseInt(clave),plan=PLAN[dow];
+  if(!plan||!plan.exercises)return;
   editingSessionIdx=null;editingNewSession={dateStr,dow};
   let html=`<div style="position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid #222;padding:14px 16px;display:flex;align-items:center;gap:12px"><button onclick="closeEditPage()" style="background:var(--bg2);border:none;color:var(--text);padding:8px 14px;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;flex-shrink:0">← Volver</button><div style="min-width:0"><div style="font-size:15px;font-weight:800">${plan.label}</div><div style="font-size:12px;color:var(--text2)">${formatDateLong2(dateStr)} · nueva sesión</div></div></div><div style="padding:14px 16px 16px">`;
   plan.exercises.forEach((ex,exIdx)=>{html+=renderNewExBlock(ex,exIdx);});
@@ -1690,7 +1739,7 @@ function renderProgreso(){
   html+=`<div class="stats-grid"><div class="stat-box"><div class="stat-value">${totalSessions}</div><div class="stat-label">Sesiones totales</div></div><div class="stat-box"><div class="stat-value">${thisWeek}</div><div class="stat-label">Esta semana</div></div></div>`;
   if(data.weights.length>=2)html+=`<div class="chart-container"><div class="chart-title">Evolución peso corporal</div><canvas id="weightChart" class="chart-canvas"></canvas></div>`;
   if(data.weights.length>0){html+=`<div class="card"><div class="card-title">Últimos registros de peso</div>`;const recent=[...data.weights].reverse().slice(0,7);recent.forEach((w,i)=>{const prev=recent[i+1];let delta='';if(prev){const d=(w.kg-prev.kg).toFixed(1);delta=d>0?`<span class="weight-delta-up">▲ +${d}</span>`:d<0?`<span class="weight-delta-down">▼ ${d}</span>`:`<span class="weight-delta-same">→ igual</span>`;}html+=`<div class="weight-history-item"><div><div class="weight-val">${w.kg} kg</div><div style="font-size:12px;color:var(--text2)">${formatDateLong2(w.date)}</div></div><div>${delta}</div></div>`;});html+=`</div>`;}
-  if(data.sessions.length>=2){const selectedDay=localStorage.getItem('gymtracker_progressDay')||'1';html+=`<div class="day-selector" style="margin-bottom:16px">`;[1,2,3,4,5,6,0].filter(i=>PLAN[i]&&PLAN[i].type!=='rest').map(i=>({dow:i,name:PLAN[i].name.slice(0,3),label:PLAN[i].label.split(' ')[0],color:PLAN[i].color})).forEach(d=>{html+=`<div class="day-chip ${d.dow==selectedDay?'active':''}" style="${d.dow==selectedDay?`background:${d.color};color:#000;border-color:${d.color}`:''}" onclick="selectProgressDay(${d.dow})">${d.name}<br><small style="font-size:10px;opacity:0.8">${d.label}</small></div>`;});html+=`</div><div id="dayChartContainer"></div>`;}
+  if(data.sessions.length>=2){const selectedDay=localStorage.getItem('gymtracker_progressDay')||'2';html+=`<div class="day-selector" style="margin-bottom:16px">`;[2,6,5,4,3,1,0].filter(i=>PLAN[i]&&PLAN[i].type!=='rest').map(i=>({dow:i,name:PLAN[i].name,color:PLAN[i].color})).forEach(d=>{html+=`<div class="day-chip ${d.dow==selectedDay?'active':''}" style="${d.dow==selectedDay?`background:${d.color};color:#000;border-color:${d.color}`:''}" onclick="selectProgressDay(${d.dow})">${d.name}</div>`;});html+=`</div><div id="dayChartContainer"></div>`;}
   else html+=`<div class="empty-state" style="padding:30px 20px"><div class="big" style="font-size:32px">📈</div><p>Necesitas al menos 2 sesiones para ver la progresión de ejercicios.</p></div>`;
   const tmSessions=[];
   data.sessions.forEach(s=>s.exercises.forEach(e=>{if(e.speed>0){const done=e.sets.filter(x=>x.done).length;if(done>0)tmSessions.push({date:s.date,speed:e.speed,incline:e.incline||0,done,total:e.sets.length});}}));
@@ -1708,7 +1757,7 @@ function renderProgreso(){
   }
   page.innerHTML=html;
   if(data.weights.length>=2)renderWeightChart(data);
-  if(data.sessions.length>=2){const selectedDay=localStorage.getItem('gymtracker_progressDay')||'1';renderDayChart(data,selectedDay);}
+  if(data.sessions.length>=2){const selectedDay=localStorage.getItem('gymtracker_progressDay')||'2';renderDayChart(data,selectedDay);}
 }
 function saveWeight(){const inp=document.getElementById('weightInput'),kg=parseFloat(inp.value);if(!kg||kg<30||kg>300){showToast('Introduce un peso válido');return;}const data=getData(),today=formatDate(new Date());data.weights=data.weights.filter(w=>w.date!==today);data.weights.push({date:today,kg});data.weights.sort((a,b)=>a.date.localeCompare(b.date));saveData(data);showToast(`⚖️ ${kg} kg guardado`,'success');renderProgreso();}
 function renderWeightChart(data){if(chartInstances.weightChart)chartInstances.weightChart.destroy();const ctx=document.getElementById('weightChart')?.getContext('2d');if(!ctx)return;const points=data.weights.slice(-20);chartInstances.weightChart=new Chart(ctx,{type:'line',data:{labels:points.map(p=>formatDateShort(p.date)),datasets:[{label:'Peso (kg)',data:points.map(p=>p.kg),borderColor:'#e8ff47',backgroundColor:'#e8ff4720',borderWidth:2,pointBackgroundColor:'#e8ff47',pointRadius:5,tension:0.3,fill:true}]},options:{responsive:true,plugins:{legend:{display:false}},scales:{x:{ticks:{color:'#888',font:{size:11}},grid:{color:'#222'}},y:{ticks:{color:'#888',font:{size:11}},grid:{color:'#222'},beginAtZero:false}}}});}
@@ -1718,11 +1767,12 @@ const AI_SYSTEM_PROMPT = `Eres un entrenador personal experto. Genera un plan de
 
 FORMATO OBLIGATORIO (devuelve SOLO el JSON, sin markdown, sin explicaciones):
 {
-  "0": {"name":"Domingo","type":"rest","label":"Descanso Total","color":"#555"},
+  "0": {"name":"Descanso","type":"rest","label":"Descanso Total","color":"#555"},
   "1": {
-    "name":"Lunes",
+    "name":"Pierna A",
+    "group":"Pierna",
     "type":"workout",
-    "label":"Descripción breve del día",
+    "label":"Descripción breve de la sesión",
     "duration":55,
     "color":"#1e90ff",
     "warmup":"Descripción del calentamiento",
@@ -1747,7 +1797,8 @@ REGLAS:
 - sets: número entero
 - reps: string ("8-10", "12", "30 seg", etc.)
 - color: color hex representativo del día
-- Incluye los 7 días (0=domingo, 1=lunes, ..., 6=sábado)
+- Es una rotación sin días de la semana: las claves "1" a "6" son sesiones y "0" es el descanso. Usa solo las que hagan falta, empezando por "1"
+- name: nombre corto de la sesión, nunca un día de la semana. group: grupo muscular; repítelo en las que se alternan. El de piernas se llama "Pierna"
 - Los días de descanso solo necesitan: name, type, label, color
 - Entre 4-7 ejercicios por día de entrenamiento
 - Devuelve ÚNICAMENTE el objeto JSON, sin nada más`;
@@ -1793,7 +1844,7 @@ async function generateAIPlan() {
 
     PLAN = planJson;
     localStorage.setItem('gymtracker_plan', JSON.stringify(PLAN));
-    invalidateHoy(); hoyRenderedDow = null;
+    invalidateHoy();
     showToast('✅ Plan generado correctamente', 'success');
     renderConfig();
   } catch(e) {
@@ -1806,7 +1857,7 @@ async function generateAIPlan() {
 function resetPlan() {
   PLAN = DEFAULT_PLAN;
   localStorage.removeItem('gymtracker_plan');
-  invalidateHoy(); hoyRenderedDow = null;
+  invalidateHoy();
   showToast('Plan restaurado al original', 'success');
   renderConfig();
 }
@@ -1878,6 +1929,8 @@ function formatRest(secs){if(secs>=60)return Math.floor(secs/60)+':'+String(secs
 let toastTimeout;
 function showToast(msg,type){const t=document.getElementById('toast');t.textContent=msg;t.className='toast show'+(type?' '+type:'');clearTimeout(toastTimeout);toastTimeout=setTimeout(()=>{t.className='toast';},2500);}
 try{const t=localStorage.getItem('gymtracker_temp');if(t)tempSession=JSON.parse(t);}catch(e){}
+// Sesión a medias guardada por una versión anterior, sin fecha: es de hoy si está en el historial de hoy
+if(tempSession&&!tempSession.date&&getData().sessions.some(s=>s.date===formatDate(new Date())&&s.dow===tempSession.dow))tempSession.date=formatDate(new Date());
 // Restaurar timer de localStorage si había uno activo
 try{
   const ts=localStorage.getItem('restTimerState');
@@ -1900,6 +1953,7 @@ function migrateSessionDows(){
   // Construir mapa label→dow del plan por defecto actual
   const labelToDow={};
   Object.entries(DEFAULT_PLAN).forEach(([dow,plan])=>{if(plan.label)labelToDow[plan.label]=parseInt(dow);});
+  labelToDow['Pierna B + Hombros']=6; // cómo se llamaba Pierna B hasta el 29/12/2026
   const data=getData();
   let changed=false;
   data.sessions.forEach(s=>{
