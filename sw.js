@@ -1,5 +1,5 @@
 // Service Worker para GymTracker PWA
-const CACHE_NAME = 'gymtracker-v18';
+const CACHE_NAME = 'gymtracker-v19';
 const STATIC_ASSETS = [
   './manifest.json',
   './icon-192.png',
@@ -76,6 +76,7 @@ self.addEventListener('notificationclick', event => {
 });
 
 self.addEventListener('fetch', event => {
+  if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   const isHTML = event.request.mode === 'navigate' ||
                  url.pathname.endsWith('.html') ||

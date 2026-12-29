@@ -356,6 +356,66 @@ window.HR=(function(){
 })();
 </script>
 <script>
+// Copia del historial en el servidor propio. Va cifrada desde aquí: el servidor no puede leerla.
+// Se conecta abriendo una vez el enlace que da el PC (#nube=clave@servidor). Sin conectar, no hace nada.
+const CopiaNube=(()=>{
+  const DATOS='gymtracker_data',CONFIG='gymtracker_nube',HECHO='gymtracker_nube_hecho',HUECO='copia-gym';
+  const T=new TextEncoder(),S=crypto.subtle;
+  const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+  const lee=k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}};
+  const hmac=async(k,x)=>new Uint8Array(await S.sign('HMAC',await S.importKey('raw',k,{name:'HMAC',hash:'SHA-256'},false,['sign']),T.encode(x)));
+  let reloj=null,subiendo=null,fallo='',nuevo=false;
+
+  const m=location.hash.match(/^#nube=([0-9a-f]{64})@(https:\/\/[^\s#]+|http:\/\/127\.0\.0\.1:[^\s#]+)$/);
+  if(m){
+    history.replaceState(null,'',location.pathname+location.search);
+    const antes=lee(CONFIG);
+    if(!antes||(antes.clave===m[1]&&antes.url===m[2])||confirm('¿Cambiar el servidor donde se guardan tus copias?')){
+      localStorage.setItem(CONFIG,JSON.stringify({clave:m[1],url:m[2]}));localStorage.removeItem(HECHO);nuevo=true;
+    }
+  }
+
+  async function envia(){
+    const c=lee(CONFIG),texto=localStorage.getItem(DATOS);
+    if(!c||!texto||!(JSON.parse(texto).sessions||[]).length)return false; // un historial vacío no pisa la copia buena
+    const huella=hex(await S.digest('SHA-256',T.encode(texto)));
+    if((lee(HECHO)||{}).huella===huella)return true;
+    const clave=Uint8Array.from(c.clave.match(/../g),x=>parseInt(x,16));
+    const caja=await S.importKey('raw',await hmac(clave,'jarvis1|nube|cifrado'),'AES-GCM',false,['encrypt']);
+    const plano=await new Response(new Blob([texto]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+    const iv=crypto.getRandomValues(new Uint8Array(12));
+    const cifrado=await S.encrypt({name:'AES-GCM',iv,additionalData:T.encode('jarvis1|'+HUECO)},caja,plano);
+    const cuerpo=new Uint8Array(await new Blob(['J1',iv,cifrado]).arrayBuffer());
+    const u=new URL(c.url+'/'+HUECO),t=String(Math.floor(Date.now()/1000)),n=hex(crypto.getRandomValues(new Uint8Array(12))),h=hex(await S.digest('SHA-256',cuerpo));
+    const firma=hex(await hmac(await hmac(clave,'jarvis1|nube|acceso'),['jarvis1','PUT',u.pathname,t,n,h].join('|')));
+    const r=await fetch(u,{method:'PUT',headers:{'X-Jarvis':[t,n,h,firma].join('.')},body:cuerpo,keepalive:cuerpo.length<60000,credentials:'omit',referrerPolicy:'no-referrer'});
+    if(!r.ok)throw new Error('el servidor contesta '+r.status);
+    localStorage.setItem(HECHO,JSON.stringify({huella,cuando:Date.now()}));
+    return true;
+  }
+  function sube(){
+    clearTimeout(reloj);
+    if(!subiendo)subiendo=envia().then(x=>{fallo='';return x},e=>{fallo=navigator.onLine?String(e.message||e):'sin internet';return false}).finally(()=>{subiendo=null;pinta()});
+    return subiendo;
+  }
+  const pronto=()=>{if(lee(CONFIG)){clearTimeout(reloj);reloj=setTimeout(sube,15000)}}; // al guardar, sin subir a cada toque
+  function estado(){
+    if(!lee(CONFIG))return 'Sin conectar. Se conecta desde el PC';
+    const x=lee(HECHO),cuando=x?'Última copia: '+new Date(x.cuando).toLocaleString('es',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'Todavía no hay copia';
+    return fallo?cuando+' · Ahora no puedo ('+fallo+')':cuando;
+  }
+  function pinta(){const e=document.getElementById('nubeEstado');if(e)e.textContent=estado()}
+  async function ahora(){
+    if(!lee(CONFIG))return showToast('Se conecta desde el PC','');
+    const bien=await sube();showToast(bien?'☁️ Copia al día':fallo?'⚠️ No he podido: '+fallo:'Todavía no hay entrenos que copiar',bien?'success':'');
+  }
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)sube()});
+  window.addEventListener('online',sube);
+  window.addEventListener('load',()=>{if(nuevo)showToast('☁️ Conectado','success');setTimeout(sube,2500)});
+  return {pronto,ahora,estado};
+})();
+</script>
+<script>
 const DEFAULT_PLAN = {
   "0": {
     "name": "Domingo",
@@ -367,7 +427,7 @@ const DEFAULT_PLAN = {
     "name": "Lunes",
     "type": "cardio",
     "label": "Cardio Intervalos en Cinta",
-    "duration": 35,
+    "duration": 40,
     "color": "#1e90ff",
     "warmup": "5 min caminando a 5-6 km/h en cinta + movilidad de cadera y tobillos",
     "exercises": [
@@ -385,12 +445,14 @@ const DEFAULT_PLAN = {
         "tip": "En los tramos rápidos deberías llegar a ~90 % de tu FC máxima. Si el pulsómetro no llega, sube la velocidad. Sin agarrarte a la barandilla."
       },
       {
-        "name": "Movilidad y estiramientos",
-        "type": "movilidad",
+        "name": "Zona 2 tras intervalos (cinta inclinada, bici o caminar)",
+        "type": "cardio",
         "sets": 1,
-        "reps": "10 min",
+        "reps": "15 min suaves (65-70% FC máx)",
         "rest": 0,
-        "unit": "min"
+        "unit": "min",
+        "hasKm": true,
+        "tip": "Sin agarrarte a la barandilla: si te coges, gastas bastante menos. Si tu media de peso de 7 días se estanca, súbela a 25 min."
       }
     ]
   },
@@ -398,7 +460,7 @@ const DEFAULT_PLAN = {
     "name": "Martes",
     "type": "workout",
     "label": "Pierna A",
-    "duration": 60,
+    "duration": 50,
     "color": "#ffa502",
     "warmup": "5 min bici + movilidad de cadera y tobillo + sentadilla sin peso x15 + 2 series de aproximación (40% y 60%)",
     "exercises": [
@@ -422,40 +484,31 @@ const DEFAULT_PLAN = {
         "unit": "kg"
       },
       {
-        "name": "Prensa",
-        "type": "hipertrofia",
-        "sets": 3,
-        "reps": "10-12",
-        "rest": 120,
-        "unit": "kg",
-        "tip": "Recorrido completo, hasta donde la cadera no se despegue del respaldo. Media repetición da menos fuerza y menos músculo."
-      },
-      {
-        "name": "Curl femoral",
+        "name": "Curl femoral sentado",
         "type": "acabado",
         "sets": 3,
         "reps": "10-15",
         "rest": 60,
         "unit": "kg",
-        "tip": "Si hay máquina sentada, mejor sentado: con la cadera doblada el femoral crece más."
+        "tip": "Sentado crece más que tumbado, porque la cadera va doblada. Si la máquina está ocupada, tumbado."
       },
       {
         "name": "Gemelos",
         "type": "acabado",
         "sets": 2,
         "reps": "12-20",
-        "rest": 60,
+        "rest": 0,
         "unit": "kg",
-        "tip": "De pie con la rodilla estirada y las puntas un poco hacia fuera. Baja hasta el máximo estiramiento. Al fallar, sigue con medias repeticiones desde abajo hasta no poder más."
+        "tip": "⇄ Superserie con los abdominales: al acabar pasa directo. De pie con la rodilla estirada y las puntas un poco hacia fuera. Baja hasta el máximo estiramiento. Al fallar, sigue con medias repeticiones desde abajo hasta no poder más."
       },
       {
         "name": "Abdominales",
         "type": "core",
         "sets": 3,
         "reps": "12-15",
-        "rest": 45,
+        "rest": 60,
         "unit": "reps",
-        "tip": "Calidad, no cantidad: en la plancha, codos adelantados y glúteo apretado 20-30 s rinden más que aguantar minutos."
+        "tip": "⇄ Superserie con los gemelos: descansa 60 s después de hacer los dos; la tercera serie va sola. Calidad, no cantidad: en la plancha, codos adelantados y glúteo apretado 20-30 s rinden más que aguantar minutos."
       }
     ]
   },
@@ -538,7 +591,7 @@ const DEFAULT_PLAN = {
     "name": "Jueves",
     "type": "workout",
     "label": "Push Pecho + Hombros + Tríceps",
-    "duration": 60,
+    "duration": 55,
     "color": "#bf5af2",
     "warmup": "5 min elíptica + rotaciones de hombro con banda + 2 series de aproximación de press inclinado",
     "exercises": [
@@ -578,14 +631,6 @@ const DEFAULT_PLAN = {
         "tip": "Sube con el meñique ligeramente arriba. En polea: cable a la altura de la rodilla e inclínate hacia la polea."
       },
       {
-        "name": "Aperturas en polea",
-        "type": "acabado",
-        "sets": 2,
-        "reps": "12-15",
-        "rest": 60,
-        "unit": "kg"
-      },
-      {
         "name": "Extensión de tríceps con cuerda",
         "type": "acabado",
         "sets": 3,
@@ -607,7 +652,7 @@ const DEFAULT_PLAN = {
     "name": "Viernes",
     "type": "workout",
     "label": "Pull Espalda + Bíceps",
-    "duration": 85,
+    "duration": 60,
     "color": "#2ed573",
     "warmup": "5 min remo ergómetro suave + movilidad escapular + 2 series de aproximación de jalón o dominadas",
     "exercises": [
@@ -637,21 +682,21 @@ const DEFAULT_PLAN = {
         "unit": "kg"
       },
       {
-        "name": "Pullover en polea",
-        "type": "acabado",
-        "sets": 2,
-        "reps": "12-15",
-        "rest": 60,
-        "unit": "kg"
-      },
-      {
         "name": "Pájaros / deltoide posterior",
         "type": "acabado",
         "sets": 3,
         "reps": "15-20",
         "rest": 60,
         "unit": "kg",
-        "tip": "Alternativa igual de buena: face pull en polea con los codos altos."
+        "tip": "Para 1 s arriba sin levantar el pecho; si no llegas a 15, baja el peso. Alternativa igual de buena: face pull en polea con los codos altos."
+      },
+      {
+        "name": "Pullover en polea",
+        "type": "acabado",
+        "sets": 2,
+        "reps": "12-15",
+        "rest": 60,
+        "unit": "kg"
       },
       {
         "name": "Curl con barra",
@@ -669,16 +714,6 @@ const DEFAULT_PLAN = {
         "reps": "10-15",
         "rest": 60,
         "unit": "kg"
-      },
-      {
-        "name": "Zona 2 tras pesas (cinta inclinada, bici o caminar)",
-        "type": "cardio",
-        "sets": 1,
-        "reps": "25 min suaves (65-70% FC máx), después de la espalda",
-        "rest": 0,
-        "unit": "min",
-        "hasKm": true,
-        "tip": "Sin agarrarte a la barandilla: si te coges, gastas bastante menos."
       }
     ]
   },
@@ -754,7 +789,7 @@ const DEFAULT_PLAN = {
     ]
   }
 };
-const PLAN_VERSION = 'recomp-2026-11b';
+const PLAN_VERSION = 'recomp-2026-12a';
 let PLAN = (() => {
   try {
     const p = localStorage.getItem('gymtracker_plan');
@@ -830,6 +865,7 @@ function saveData(d, silent) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(d));
     autoBackupToFolder(true);
+    CopiaNube.pronto();
     return true;
   } catch(e) {
     console.error('Error guardando datos:', e);
@@ -1794,6 +1830,7 @@ function renderConfig(){
   <div class="config-row" onclick="importData()"><div class="config-row-left"><div class="config-row-label">📥 Importar backup</div><div class="config-row-sub">Restaurar desde archivo JSON</div></div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></div>
   <input type="file" id="importFile" accept=".json" style="display:none" onchange="handleImport(event)">
   <div class="config-row" onclick="selectBackupFolder()"><div class="config-row-left"><div class="config-row-label">📂 Backup automático en carpeta</div><div class="config-row-sub">${folderSub}</div></div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></div>
+  <div class="config-row" onclick="CopiaNube.ahora()"><div class="config-row-left"><div class="config-row-label">☁️ Copia en mi servidor</div><div class="config-row-sub" id="nubeEstado">${CopiaNube.estado()}</div></div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></div>
 
   <div class="card-title" style="margin:24px 0 12px">✨ Plan IA con Claude</div>
   <div class="card" style="padding:16px">
