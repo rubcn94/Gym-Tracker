@@ -80,7 +80,6 @@
     .rot-sub { font-size: 13px; color: var(--text2); margin-top: 3px; }
     .rot-days { text-align: center; min-width: 58px; flex-shrink: 0; font-size: 12px; color: var(--text2); }
     .rot-days b { display: block; font-size: 26px; line-height: 1.1; color: var(--text); }
-    .rot-alt { display: block; margin: -4px 0 12px auto; background: none; border: none; color: var(--text2); font-size: 13px; text-decoration: underline; padding: 6px 8px; cursor: pointer; font-family: inherit; }
     .rot-warn { background: #ffa50218; border: 1px solid #ffa50255; color: #ffc65c; border-radius: var(--radius); padding: 12px 14px; margin-bottom: 10px; font-size: 14px; font-weight: 700; }
     .rot-back { background: var(--bg2); border: 1px solid #333; color: var(--text2); border-radius: 20px; padding: 9px 16px; font-size: 13px; font-weight: 700; cursor: pointer; margin-bottom: 12px; font-family: inherit; }
     .history-item { background: var(--bg2); border-radius: var(--radius); padding: 14px; margin-bottom: 10px; border: 1px solid transparent; transition: border-color 0.2s; }
@@ -109,6 +108,16 @@
     .chart-container { background: var(--bg2); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
     .chart-title { font-size: 14px; font-weight: 700; margin-bottom: 12px; }
     .chart-canvas { max-height: 220px; }
+    .prog-nota { font-size: 12px; color: var(--text2); line-height: 1.4; margin-bottom: 8px; }
+    .prog-nota b { color: var(--text); }
+    .prog-fila { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 60px; padding: 10px 0; background: none; border: 0; border-top: 1px solid var(--bg3); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+    .prog-fila small { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; color: var(--text2); }
+    .prog-nombre { flex: 1; min-width: 0; font-size: 14px; line-height: 1.25; }
+    .prog-mini { flex: 0 0 84px; height: 32px; }
+    .prog-marca { flex: 0 0 88px; text-align: right; font-size: 14px; font-weight: 700; white-space: nowrap; }
+    .prog-marca .sube { color: #2ed573; }
+    .prog-marca .baja { color: #ffa502; }
+    .prog-detalle { padding: 4px 0 14px; }
     .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; }
     .stat-box { background: var(--bg2); border-radius: 12px; padding: 14px; text-align: center; }
     .stat-value { font-size: 28px; font-weight: 800; color: var(--accent); }
@@ -1014,6 +1023,11 @@ function rotacion(data){
     // Si hay varias (Pierna A y B), toca la siguiente a la última; si es de hoy, esa misma
     const i=ultima?g.claves.indexOf(ultima.dow):-1;
     g.toca=g.dias===0?ultima.dow:g.claves[(i+1)%g.claves.length];
+    // Todas sus sesiones, la que toca primero. Esa lleva los días desde la última del grupo
+    g.sesiones=[g.toca,...g.claves.filter(k=>k!==g.toca)].map(k=>{
+      const s=k===g.toca?ultima:hechas.find(s=>s.dow===k);
+      return{k,dias:s?Math.max(0,Math.round((Date.parse(hoy)-Date.parse(s.date))/86400000)):null};
+    });
     g.sesionesSin=hechas.findIndex(s=>g.claves.includes(s.dow));
     if(g.sesionesSin<0)g.sesionesSin=hechas.length;
     g.urge=g.name==='Pierna'&&g.sesionesSin>=MAX_SIN_PIERNA;
@@ -1035,12 +1049,11 @@ function renderLista(){
   let html='<div class="card-title" style="margin:4px 2px 10px">¿Qué toca?</div>';
   if(tempSession&&PLAN[tempSession.dow]){const p=PLAN[tempSession.dow];html+=`<button class="rot-card" style="border-left-color:${p.color};background:${p.color}20" onclick="elegirSesion(${tempSession.dow})"><div class="rot-main"><div class="rot-name">▶ Seguir con ${p.name}</div><div class="rot-sub">La tienes a medias</div></div></button>`;}
   if(urge)html+=`<div class="rot-warn">⚠️ ${urge.sesionesSin} sesiones seguidas sin pierna. Hoy, ${PLAN[urge.toca].name}.</div>`;
-  grupos.forEach(g=>{
-    const p=PLAN[g.toca];
-    const dias=g.dias===null?'<b>–</b>sin hacer':g.dias===0?'<b>✅</b>hoy':`<b>${g.dias}</b>${g.dias===1?'día':'días'}`;
-    html+=`<button class="rot-card" style="border-left-color:${p.color}" onclick="elegirSesion(${g.toca})"><div class="rot-main"><div class="rot-name">${g.claves.length>1?p.name:g.name}</div><div class="rot-sub">~${p.duration} min · ${p.exercises.length} ejercicios</div></div><div class="rot-days">${dias}</div></button>`;
-    if(g.dias!==0)g.claves.filter(k=>k!==g.toca).forEach(k=>{html+=`<button class="rot-alt" onclick="elegirSesion(${k})">Mejor ${PLAN[k].name}</button>`;});
-  });
+  grupos.forEach(g=>g.sesiones.forEach(({k,dias})=>{
+    const p=PLAN[k];
+    const hace=dias===null?'<b>–</b>sin hacer':dias===0?'<b>✅</b>hoy':`<b>${dias}</b>${dias===1?'día':'días'}`;
+    html+=`<button class="rot-card" style="border-left-color:${p.color}" onclick="elegirSesion(${k})"><div class="rot-main"><div class="rot-name">${g.claves.length>1?p.name:g.name}</div><div class="rot-sub">~${p.duration} min · ${p.exercises.length} ejercicios</div></div><div class="rot-days">${hace}</div></button>`;
+  }));
   Object.entries(PLAN).forEach(([k,p])=>{if(p.type!=='workout'&&p.exercises)html+=`<button class="rot-card" style="border-left-color:${p.color};padding:12px 16px;opacity:0.8" onclick="elegirSesion(${k})"><div class="rot-main"><div style="font-size:15px;font-weight:700">${p.name}</div><div class="rot-sub">Extra, si te apetece · ~${p.duration} min</div></div></button>`;});
   return html;
 }
@@ -1762,7 +1775,67 @@ function renderProgreso(){
 function saveWeight(){const inp=document.getElementById('weightInput'),kg=parseFloat(inp.value);if(!kg||kg<30||kg>300){showToast('Introduce un peso válido');return;}const data=getData(),today=formatDate(new Date());data.weights=data.weights.filter(w=>w.date!==today);data.weights.push({date:today,kg});data.weights.sort((a,b)=>a.date.localeCompare(b.date));saveData(data);showToast(`⚖️ ${kg} kg guardado`,'success');renderProgreso();}
 function renderWeightChart(data){if(chartInstances.weightChart)chartInstances.weightChart.destroy();const ctx=document.getElementById('weightChart')?.getContext('2d');if(!ctx)return;const points=data.weights.slice(-20);chartInstances.weightChart=new Chart(ctx,{type:'line',data:{labels:points.map(p=>formatDateShort(p.date)),datasets:[{label:'Peso (kg)',data:points.map(p=>p.kg),borderColor:'#e8ff47',backgroundColor:'#e8ff4720',borderWidth:2,pointBackgroundColor:'#e8ff47',pointRadius:5,tension:0.3,fill:true}]},options:{responsive:true,plugins:{legend:{display:false}},scales:{x:{ticks:{color:'#888',font:{size:11}},grid:{color:'#222'}},y:{ticks:{color:'#888',font:{size:11}},grid:{color:'#222'},beginAtZero:false}}}});}
 function selectProgressDay(dow){localStorage.setItem('gymtracker_progressDay',dow);renderProgreso();}
-function renderDayChart(data,dow){const container=document.getElementById('dayChartContainer');if(!container)return;const dayInfo=Object.fromEntries(Object.entries(PLAN).map(([k,v])=>[k,{name:v.name,label:v.label,color:v.color}]));const info=dayInfo[dow];const daySessions=data.sessions.filter(s=>s.dow==dow).sort((a,b)=>a.date.localeCompare(b.date)||a.time.localeCompare(b.time));if(daySessions.length<2){container.innerHTML=`<div class="empty-state" style="padding:40px 20px"><div class="big" style="font-size:32px">📊</div><p>Necesitas al menos 2 sesiones de ${info.name} para ver progresión.</p></div>`;return;}const allExercises=[];daySessions.forEach(s=>{s.exercises.forEach(ex=>{if((ex.unit==='kg'||ex.unit==='kg+')&&!allExercises.find(e=>e===ex.name)&&PLAN[dow]&&PLAN[dow].exercises&&PLAN[dow].exercises.some(p=>p.name===ex.name))allExercises.push(ex.name);});});const colors=['#1e90ff','#ff4757','#2ed573','#ffa502','#bf5af2','#5ac8fa','#e8ff47','#ff6b9d','#4ecdc4'];const datasets=[];allExercises.forEach((exName,idx)=>{const points=[];daySessions.forEach(s=>{const ex=s.exercises.find(e=>e.name===exName);if(ex){const sets=ex.sets.filter(st=>(st.kg!==undefined?st.kg:st.value)>0);if(sets.length>0){const maxW=Math.max(...sets.map(st=>st.kg!==undefined?st.kg:st.value));points.push({date:s.date,weight:maxW});}}});if(points.length>=1){datasets.push({label:exName,data:points,borderColor:colors[idx%colors.length],backgroundColor:colors[idx%colors.length]+'20',borderWidth:2.5,pointBackgroundColor:colors[idx%colors.length],pointRadius:6,pointHoverRadius:8,tension:0,fill:false,spanGaps:false});}});if(datasets.length===0){container.innerHTML=`<div class="empty-state" style="padding:40px 20px"><div class="big" style="font-size:32px">📊</div><p>No hay ejercicios con peso registrados.</p></div>`;return;}const allDates=[...new Set(daySessions.map(s=>s.date))];container.innerHTML=`<div class="chart-container" style="border-left:3px solid ${info.color};min-height:300px"><div class="chart-title">${info.name} — ${info.label}</div><canvas id="progressChart" style="max-height:400px"></canvas></div>`;setTimeout(()=>{const chartId='progressChart';if(chartInstances[chartId])chartInstances[chartId].destroy();const ctx=document.getElementById(chartId)?.getContext('2d');if(!ctx)return;chartInstances[chartId]=new Chart(ctx,{type:'line',data:{labels:allDates.map(d=>formatDateShort(d)),datasets:datasets.map(ds=>({...ds,data:allDates.map(date=>{const pt=ds.data.find(p=>p.date===date);return pt?pt.weight:null;})}))},options:{responsive:true,maintainAspectRatio:true,plugins:{legend:{display:true,labels:{color:'#aaa',font:{size:11},padding:8,usePointStyle:true,boxWidth:10}}},scales:{x:{ticks:{color:'#888',font:{size:11},maxRotation:0},grid:{color:'#222'}},y:{ticks:{color:'#888',font:{size:11}},grid:{color:'#222'},beginAtZero:false}}}});},50);}
+// --- Progresión: una fila por ejercicio, cada una con su escala. Al tocarla se abre su gráfica ---
+let ejercicioAbierto=null;
+// La serie más pesada de cada sesión, se hiciera el grupo que se hiciera: Elevaciones laterales sale en Push y en Torso.
+function marcasDe(data,nombre){
+  return [...data.sessions].sort((a,b)=>a.date.localeCompare(b.date)||(a.time||'').localeCompare(b.time||'')).map(s=>{
+    const ex=s.exercises.find(e=>e.name===nombre);
+    const mejor=(ex?ex.sets:[]).map(x=>({kg:x.kg!==undefined?x.kg:x.value,reps:x.reps||0})).filter(x=>x.kg>0).sort((a,b)=>b.kg-a.kg||b.reps-a.reps)[0];
+    return mejor?{date:s.date,...mejor}:null;
+  }).filter(Boolean);
+}
+const enKg=n=>n.toLocaleString('es',{maximumFractionDigits:1})+' kg';
+const marca=m=>enKg(m.kg)+(m.reps?' × '+m.reps:'');
+function cambio(antes,ahora){
+  const kg=Math.round((ahora.kg-antes.kg)*10)/10,reps=ahora.reps-antes.reps,n=kg||reps;
+  if(!n)return'<span>= igual</span>';
+  return`<span class="${n>0?'sube':'baja'}">${n>0?'▲ +':'▼ −'}${kg?enKg(Math.abs(kg)):Math.abs(reps)+(Math.abs(reps)===1?' rep':' reps')}</span>`;
+}
+function lineaMini(marcas,color){
+  const m=marcas.slice(-12);if(m.length<2)return'<svg class="prog-mini" viewBox="0 0 84 32"></svg>';
+  const min=Math.min(...m.map(x=>x.kg)),alto=Math.max(...m.map(x=>x.kg))-min;
+  const xy=m.map((x,i)=>[5+74*i/(m.length-1),alto?27-22*(x.kg-min)/alto:16].map(v=>v.toFixed(1)));
+  const[x,y]=xy[xy.length-1];
+  return`<svg class="prog-mini" viewBox="0 0 84 32" aria-hidden="true"><polyline points="${xy.map(v=>v.join()).join(' ')}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x}" cy="${y}" r="4" fill="${color}" stroke="var(--bg2)" stroke-width="2"/></svg>`;
+}
+function abreEjercicio(i,dow){
+  const nombre=PLAN[dow].exercises[i].name;
+  ejercicioAbierto=ejercicioAbierto===nombre?null:nombre;
+  renderDayChart(getData(),dow);
+}
+function renderDayChart(data,dow){
+  const caja=document.getElementById('dayChartContainer');if(!caja)return;
+  if(chartInstances.progressChart){chartInstances.progressChart.destroy();delete chartInstances.progressChart;}
+  const plan=PLAN[dow]||{},conPeso=(plan.exercises||[]).map((e,i)=>({i,name:e.name,unit:e.unit})).filter(e=>e.unit==='kg'||e.unit==='kg+').map(e=>({...e,marcas:marcasDe(data,e.name)}));
+  const hechos=conPeso.filter(e=>e.marcas.length),nunca=conPeso.filter(e=>!e.marcas.length);
+  if(!hechos.length){caja.innerHTML=`<div class="empty-state" style="padding:40px 20px"><div class="big" style="font-size:32px">📊</div><p>Todavía no hay pesos apuntados en ${plan.name||'este día'}.</p></div>`;return;}
+  let html=`<div class="chart-container" style="border-left:3px solid ${plan.color}"><div class="chart-title" style="margin-bottom:2px">${plan.label}</div><div class="prog-nota">Tu serie más pesada y el cambio desde la vez anterior. Toca un ejercicio para ver su gráfica.</div>`;
+  hechos.forEach(e=>{
+    const m=e.marcas,ultima=m[m.length-1],abierto=e.name===ejercicioAbierto;
+    html+=`<button class="prog-fila" aria-expanded="${abierto}" onclick="abreEjercicio(${e.i},${dow})"><span class="prog-nombre">${e.name}<small>${formatDateShort(ultima.date)}</small></span>${lineaMini(m,plan.color)}<span class="prog-marca">${marca(ultima)}<small>${m.length>1?cambio(m[m.length-2],ultima):'primera vez'}</small></span></button>`;
+    if(abierto){
+      const mejor=m.reduce((a,b)=>b.kg>a.kg||(b.kg===a.kg&&b.reps>a.reps)?b:a);
+      html+=`<div class="prog-detalle">${m.length>1?'<div style="height:180px"><canvas id="progressChart"></canvas></div>':''}<div class="prog-nota" style="margin:8px 0 0">Tu mejor marca: <b>${marca(mejor)}</b>, el ${formatDateShort(mejor.date)} · ${m.length===1?'1 sesión':m.length+' sesiones'}</div></div>`;
+    }
+  });
+  if(nunca.length)html+=`<div class="prog-nota" style="margin:12px 0 0">Aún sin pesos: ${nunca.map(e=>e.name).join(', ')}.</div>`;
+  caja.innerHTML=html+'</div>';
+  const abierto=hechos.find(e=>e.name===ejercicioAbierto),lienzo=document.getElementById('progressChart');
+  if(abierto&&lienzo&&typeof Chart!=='undefined')chartInstances.progressChart=graficaDe(lienzo,abierto.marcas,plan.color);
+}
+function graficaDe(lienzo,marcas,color){
+  const dia=f=>new Date(f+'T12:00').getTime(),x0=dia(marcas[0].date),x1=dia(marcas[marcas.length-1].date);
+  const gris={color:'#888',font:{size:11}};
+  return new Chart(lienzo,{type:'line',
+    data:{datasets:[{data:marcas.map(m=>({x:dia(m.date),y:m.kg,m})),borderColor:color,borderWidth:2,pointBackgroundColor:color,pointBorderColor:'#1a1a1a',pointBorderWidth:marcas.length>12?1:2,pointRadius:marcas.length>12?4:5,pointHoverRadius:7,pointHitRadius:18,tension:0,clip:10}]},
+    options:{responsive:true,maintainAspectRatio:false,animation:false,interaction:{mode:'nearest',axis:'x',intersect:false},
+      plugins:{legend:{display:false},tooltip:{displayColors:false,callbacks:{title:i=>formatDateShort(i[0].raw.m.date),label:i=>marca(i.raw.m)}}},
+      scales:{
+        // Los días guardan su distancia real: un parón se ve como un parón.
+        x:{type:'linear',min:x0,max:x1,afterBuildTicks:a=>{a.ticks=(x1-x0>4*864e5?[x0,(x0+x1)/2,x1]:x1>x0?[x0,x1]:[x0]).map(value=>({value}))},ticks:{...gris,align:'inner',maxRotation:0,autoSkip:false,callback:v=>formatDateShort(formatDate(new Date(v)))},grid:{display:false}},
+        y:{grace:'12%',ticks:{...gris,maxTicksLimit:4,callback:v=>enKg(v)},grid:{color:'#262626'},border:{display:false}}}}});
+}
 const AI_SYSTEM_PROMPT = `Eres un entrenador personal experto. Genera un plan de entrenamiento semanal en formato JSON exacto para una app de gimnasio.
 
 FORMATO OBLIGATORIO (devuelve SOLO el JSON, sin markdown, sin explicaciones):
