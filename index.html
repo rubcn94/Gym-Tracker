@@ -2021,7 +2021,7 @@ function renderConfig(){
   page.innerHTML=`
   <div class="card-title" style="margin-bottom:12px">Datos</div>
   <div class="config-row" onclick="exportData()"><div class="config-row-left"><div class="config-row-label">📤 Exportar backup</div><div class="config-row-sub">${totalSessions} sesiones · ${totalKB}KB</div></div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></div>
-  <div class="config-row" onclick="importData()"><div class="config-row-left"><div class="config-row-label">📥 Importar backup</div><div class="config-row-sub">Añade los entrenos que falten, sin borrar nada</div></div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></div>
+  <div class="config-row" onclick="importData()"><div class="config-row-left"><div class="config-row-label">📥 Importar backup</div><div class="config-row-sub">Añade los entrenos que falten, sin borrar nada</div>${ultimoArchivo?`<div class="config-row-sub" id="ultimoArchivo" style="color:var(--accent);margin-top:6px;overflow-wrap:anywhere">${ultimoArchivo}</div>`:''}</div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></div>
   <input type="file" id="importFile" accept=".json" style="display:none" onchange="handleImport(event)">
   <div class="config-row" onclick="selectBackupFolder()"><div class="config-row-left"><div class="config-row-label">📂 Backup automático en carpeta</div><div class="config-row-sub">${folderSub}</div></div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></div>
   <div class="config-row" onclick="CopiaNube.ahora()"><div class="config-row-left"><div class="config-row-label">☁️ Copia en mi servidor</div><div class="config-row-sub" id="nubeEstado">${CopiaNube.estado()}</div></div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></div>
@@ -2065,7 +2065,24 @@ function juntaDatos(tengo,llega){
   tengo.weights=[...tengo.weights,...(llega.weights||[]).filter(w=>!dias.has(w.date))].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
   return nuevas.length;
 }
-function handleImport(e){const file=e.target.files[0];if(!file)return;const reader=new FileReader();reader.onload=(ev)=>{try{const d=JSON.parse(ev.target.result);if(!d.sessions)throw new Error('inválido');const t=getData();marcaMaquinasAntiguas(t);marcaMaquinasAntiguas(d);const n=juntaDatos(t,d);if(t.sessions.length)t.maquinasAntiguas=2;saveData(t);invalidateHoy();showToast(`✅ ${n===1?'1 entreno añadido':n+' entrenos añadidos'} · ${t.sessions.length} en total`,'success');renderConfig();}catch(err){showToast('❌ Archivo inválido','');}};reader.readAsText(file);}
+let ultimoArchivo=''; // qué se eligió al importar y qué traía: el aviso dura poco y es fácil coger otra copia
+function handleImport(e){
+  const file=e.target.files[0];if(!file)return;
+  const nombre=file.name.replace(/[&<>]/g,x=>`&#${x.charCodeAt(0)};`),reader=new FileReader();
+  reader.onload=ev=>{
+    try{
+      const d=JSON.parse(ev.target.result);if(!Array.isArray(d.sessions))throw new Error('inválido');
+      const dias=d.sessions.map(s=>s.date).sort(),trae=d.sessions.length,t=getData();
+      marcaMaquinasAntiguas(t);marcaMaquinasAntiguas(d);
+      const n=juntaDatos(t,d);if(t.sessions.length)t.maquinasAntiguas=2;
+      saveData(t);invalidateHoy();
+      ultimoArchivo=`${nombre}: trae ${trae} entrenos${trae?` (${formatDateShort(dias[0])} – ${formatDateShort(dias[trae-1])})`:''}. ${n?`Añadidos ${n}`:'Ya los tenías todos'}. Total: ${t.sessions.length}.`;
+      showToast(`✅ ${n===1?'1 entreno añadido':n+' entrenos añadidos'} · ${t.sessions.length} en total`,'success');
+    }catch(err){ultimoArchivo=`${nombre}: no es una copia de GymTracker. No se ha cambiado nada.`;showToast('❌ Archivo inválido','');}
+    renderConfig();
+  };
+  reader.readAsText(file);
+}
 function confirmClear(){document.getElementById('modalTitle').textContent='¿Borrar todos los datos?';document.getElementById('modalMsg').textContent='Se eliminarán todas las sesiones y registros de peso. Esta acción no se puede deshacer.';document.getElementById('modalConfirmBtn').textContent='Borrar todo';document.getElementById('modalConfirmBtn').onclick=()=>{saveData({sessions:[],weights:[]});closeModal();showToast('🗑 Datos eliminados');renderConfig();};document.getElementById('modalOverlay').classList.add('open');}
 function closeModal(){
   document.getElementById('modalOverlay').classList.remove('open');
