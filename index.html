@@ -108,6 +108,10 @@
     .chart-container { background: var(--bg2); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
     .chart-title { font-size: 14px; font-weight: 700; margin-bottom: 12px; }
     .chart-canvas { max-height: 220px; }
+    .maq { display: flex; gap: 8px; margin: 10px 0 12px; }
+    .maq-btn { flex: 1; min-height: 44px; padding: 8px; background: var(--bg3); border: 1px solid #3a3a3a; border-radius: 10px; color: var(--text2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+    .maq-btn[aria-pressed=true] { background: #2ed57326; border-color: var(--green); color: var(--text); font-weight: 700; } /* sin amarillo: hay una máquina que se llama así */
+    .maq-btn[aria-pressed=true]::before { content: '✓ '; }
     .prog-nota { font-size: 12px; color: var(--text2); line-height: 1.4; margin-bottom: 8px; }
     .prog-nota b { color: var(--text); }
     .prog-fila { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 60px; padding: 10px 0; background: none; border: 0; border-top: 1px solid var(--bg3); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
@@ -1096,12 +1100,44 @@ function renderHoy(dayOverride) {
     else{restLastSec=-1;restRafId=requestAnimationFrame(restRAF);}
   }
 }
-function getLastExerciseValues(exName){
+// Ejercicios que se hacen en dos máquinas. El mismo número no pesa igual en cada una, así que se apunta en cuál (`maquina` en el historial).
+const MAQUINAS={
+  'Press de pecho en máquina':['Negra','Amarilla'],
+  'Dominadas o jalón':['Polea','Máquina'],
+  'Dominadas lastradas o jalón':['Polea','Máquina']
+};
+function selectorMaquina(nombre,id,elegida,luego=''){
+  if(!MAQUINAS[nombre])return'';
+  return`<div class="maq" id="maq_${id}" role="group" aria-label="¿En qué máquina?">${MAQUINAS[nombre].map(m=>`<button type="button" class="maq-btn" data-m="${m}" aria-pressed="${m===elegida}" onclick="eligeMaquina(this);${luego}">${m}</button>`).join('')}</div>`;
+}
+function eligeMaquina(btn){ // tocar la marcada la desmarca
+  const marcar=btn.getAttribute('aria-pressed')!=='true';
+  btn.parentNode.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',marcar&&b===btn));
+}
+function maquinaDe(id){const b=document.querySelector(`#maq_${id} [aria-pressed=true]`);return b?b.dataset.m:undefined;}
+// Al cambiar de máquina, las casillas enseñan lo último que se hizo en esa
+function ponUltimas(nombre,maquina,series,casilla){
+  const ultimas=getLastExerciseValues(nombre,maquina)||[];
+  for(let s=0;s<series;s++)['kg','reps'].forEach(q=>{const e=document.getElementById(casilla(q,s));if(e)e.placeholder=(ultimas[s]&&ultimas[s][q])||q;});
+}
+function cambiaMaquina(dow,exIdx){
+  const ex=PLAN[dow].exercises[exIdx],m=maquinaDe(`${dow}_${exIdx}`);
+  ponUltimas(ex.name,m,ex.sets,(q,s)=>`inp_${q}_${dow}_${exIdx}_${s}`);
+  if(!tempSession||tempSession.dow!==dow)tempSession={dow,date:formatDate(new Date()),data:{}};
+  tempSession.maquinas={...tempSession.maquinas,[exIdx]:m};
+  saveTempSession();
+  if(Object.keys(tempSession.data).length)scheduleAutoSave(dow); // elegir máquina sin apuntar nada no es una sesión
+}
+function cambiaMaquinaNueva(dow,exIdx){
+  const ex=PLAN[dow].exercises[exIdx];
+  ponUltimas(ex.name,maquinaDe(`edit_${exIdx}`),ex.sets,(q,s)=>`edit_${q}_${exIdx}_${s}`);
+}
+function getLastExerciseValues(exName,maquina){
   const data=getData();
   let best=null;
   data.sessions.forEach(session=>{
     const ex=session.exercises.find(e=>e.name===exName);
-    if(!ex)return;
+    if(!ex||(maquina&&ex.maquina!==maquina))return;
     // Ignorar sesiones "vacías" (borradores autoguardados sin datos reales)
     const hasData=ex.sets.some(s=>s.done||(s.kg||s.value));
     if(!hasData)return;
@@ -1115,7 +1151,8 @@ function repsText(ex){if(ex&&Array.isArray(ex.cluster)&&ex.cluster.length>1){con
 function renderExerciseInput(ex,idx,dow,small){
   const isWeightEx = ex.unit==='kg' || ex.unit==='kg+';
   const isCoreEx = ex.type==='core' || ex.type==='cardio' || ex.type==='movilidad' || ex.type==='isometrico';
-  const lastSets = getLastExerciseValues(ex.name);
+  const maquina = tempSession&&tempSession.dow===dow&&tempSession.maquinas?tempSession.maquinas[idx]:undefined;
+  const lastSets = getLastExerciseValues(ex.name,maquina);
 
   let html=`<div class="exercise-block" id="exblock_${idx}"><div class="ex-header"><div class="ex-name">${ex.name}</div><div class="ex-type ${ex.type}">${ex.type}</div></div><div class="ex-prescription">${ex.sets} series · ${repsText(ex)}${ex.rest>0?' · '+formatRest(ex.rest)+' descanso':''}</div>`;
   if(Array.isArray(ex.cluster)&&ex.cluster.length>1){
@@ -1124,6 +1161,8 @@ function renderExerciseInput(ex,idx,dow,small){
   if(ex.tip){
     html+=`<div class="ex-cluster ex-tip">💡 ${ex.tip}</div>`;
   }
+
+  html+=selectorMaquina(ex.name,`${dow}_${idx}`,maquina,`cambiaMaquina(${dow},${idx})`);
 
   // Ejercicios de core: solo checkboxes simples
   if(ex.type==='core'){
@@ -1442,7 +1481,7 @@ function doAutoSave(dow){
         sets.push({value:inp?parseFloat(inp.value)||0:0,done:btn?btn.classList.contains('done'):false,unit:ex.unit});
       }
     }
-    const exData={name:ex.name,type:ex.type,unit:ex.unit,sets};
+    const exData={name:ex.name,type:ex.type,unit:ex.unit,sets,maquina:maquinaDe(`${dow}_${exIdx}`)};
     // Guardar km totales si el ejercicio lo requiere
     if(ex.hasKm){
       const kmInput=document.getElementById(`inp_km_${dow}_${exIdx}`);
@@ -1481,7 +1520,7 @@ function saveSession(dow){
         sets.push({value:inp?parseFloat(inp.value)||0:0,done:btn?btn.classList.contains('done'):false,unit:ex.unit});
       }
     }
-    const exData={name:ex.name,type:ex.type,unit:ex.unit,sets};
+    const exData={name:ex.name,type:ex.type,unit:ex.unit,sets,maquina:maquinaDe(`${dow}_${exIdx}`)};
     // Guardar km totales si el ejercicio lo requiere
     if(ex.hasKm){
       const kmInput=document.getElementById(`inp_km_${dow}_${exIdx}`);
@@ -1563,7 +1602,7 @@ function renderSessionCard(session,idx,data){
   html+=`</div>`;
   session.exercises.forEach(ex=>{
     const weights=ex.sets.map(s=>{if(s.kg!==undefined&&s.reps!==undefined){return s.kg>0||s.reps>0?`${s.kg}kg×${s.reps}`:'-';}else{return s.value>0?`${s.value}${ex.unit==='kg'||ex.unit==='kg+'?'kg':ex.unit}`:'-';}});
-    html+=`<div class="history-ex"><div class="history-ex-name">${ex.name}${ex.km?` <span style="color:var(--accent);font-size:12px;">(${ex.km} km)</span>`:''}</div><div class="history-sets">${weights.map(w=>`<span class="history-set-pill">${w}</span>`).join('')}</div></div>`;
+    html+=`<div class="history-ex"><div class="history-ex-name">${ex.name}${ex.maquina?` <span style="color:var(--text2);font-weight:400">· ${ex.maquina}</span>`:''}${ex.km?` <span style="color:var(--accent);font-size:12px;">(${ex.km} km)</span>`:''}</div><div class="history-sets">${weights.map(w=>`<span class="history-set-pill">${w}</span>`).join('')}</div></div>`;
   });
   html+=`</div>`;
   return html;
@@ -1635,6 +1674,7 @@ function renderEditExBlock(ex,exIdx,dow){
   const prescription=planEx?`${planEx.sets} series · ${repsText(planEx)}${restSecs>0?' · '+formatRest(restSecs)+' descanso':''}`:null;
   let html=`<div class="exercise-block"><div class="ex-header"><div class="ex-name">${ex.name}</div><div class="ex-type ${ex.type||''}">${ex.type||''}</div></div>`;
   if(prescription)html+=`<div class="ex-prescription">${prescription}</div>`;
+  html+=selectorMaquina(ex.name,`edit_${exIdx}`,ex.maquina);
   html+=`<table class="sets-table"><tr><th style="width:28px">#</th>`;
   if(hasKgReps){html+=`<th>KG</th><th>REPS</th>`;}
   else{html+=`<th>${(ex.unit||'VALOR').toUpperCase()}</th>`;}
@@ -1666,6 +1706,7 @@ function saveEditedSession(){
   if(editingSessionIdx===null)return;
   const data=getData(),session=data.sessions[editingSessionIdx];
   session.exercises.forEach((ex,exIdx)=>{
+    if(MAQUINAS[ex.name])ex.maquina=maquinaDe(`edit_${exIdx}`);
     const hasKgReps=ex.sets[0]&&ex.sets[0].kg!==undefined;
     ex.sets.forEach((set,setIdx)=>{
       if(hasKgReps){
@@ -1690,14 +1731,14 @@ function openAddSessionPage(dateStr,clave){
   if(!plan||!plan.exercises)return;
   editingSessionIdx=null;editingNewSession={dateStr,dow};
   let html=`<div style="position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid #222;padding:14px 16px;display:flex;align-items:center;gap:12px"><button onclick="closeEditPage()" style="background:var(--bg2);border:none;color:var(--text);padding:8px 14px;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;flex-shrink:0">← Volver</button><div style="min-width:0"><div style="font-size:15px;font-weight:800">${plan.label}</div><div style="font-size:12px;color:var(--text2)">${formatDateLong2(dateStr)} · nueva sesión</div></div></div><div style="padding:14px 16px 16px">`;
-  plan.exercises.forEach((ex,exIdx)=>{html+=renderNewExBlock(ex,exIdx);});
+  plan.exercises.forEach((ex,exIdx)=>{html+=renderNewExBlock(ex,exIdx,dow);});
   html+=`</div><div style="padding:0 16px 32px"><button onclick="saveNewSession()" style="width:100%;background:var(--accent);border:none;color:#000;padding:16px;border-radius:14px;font-size:16px;font-weight:800;cursor:pointer">💾 Guardar sesión</button></div>`;
   document.getElementById('editSessionContent').innerHTML=html;
   document.getElementById('pageEditSession').style.display='block';
 }
-function renderNewExBlock(ex,exIdx){
+function renderNewExBlock(ex,exIdx,dow){
   const isWeightEx=(ex.unit==='kg'||ex.unit==='kg+')&&ex.type!=='core'&&ex.type!=='cardio'&&ex.type!=='movilidad'&&ex.type!=='isometrico';
-  let html=`<div class="exercise-block"><div class="ex-header"><div class="ex-name">${ex.name}</div><div class="ex-type ${ex.type||''}">${ex.type||''}</div></div><div class="ex-prescription">${ex.sets} series · ${repsText(ex)}</div><table class="sets-table"><tr><th style="width:28px">#</th>`;
+  let html=`<div class="exercise-block"><div class="ex-header"><div class="ex-name">${ex.name}</div><div class="ex-type ${ex.type||''}">${ex.type||''}</div></div><div class="ex-prescription">${ex.sets} series · ${repsText(ex)}</div>${selectorMaquina(ex.name,`edit_${exIdx}`,undefined,`cambiaMaquinaNueva(${dow},${exIdx})`)}<table class="sets-table"><tr><th style="width:28px">#</th>`;
   if(isWeightEx){html+=`<th>KG</th><th>REPS</th>`;}
   else{html+=`<th>${(ex.unit||'VALOR').toUpperCase()}</th>`;}
   html+=`</tr>`;
@@ -1729,7 +1770,7 @@ function saveNewSession(){
         sets.push({value,done:value>0,unit:ex.unit});
       }
     }
-    return{name:ex.name,type:ex.type,unit:ex.unit,sets};
+    return{name:ex.name,type:ex.type,unit:ex.unit,sets,maquina:maquinaDe(`edit_${exIdx}`)};
   });
   const session={date:dateStr,time:timeStr,dow,label:plan.label,exercises};
   const data=getData();
@@ -1776,11 +1817,12 @@ function saveWeight(){const inp=document.getElementById('weightInput'),kg=parseF
 function renderWeightChart(data){if(chartInstances.weightChart)chartInstances.weightChart.destroy();const ctx=document.getElementById('weightChart')?.getContext('2d');if(!ctx)return;const points=data.weights.slice(-20);chartInstances.weightChart=new Chart(ctx,{type:'line',data:{labels:points.map(p=>formatDateShort(p.date)),datasets:[{label:'Peso (kg)',data:points.map(p=>p.kg),borderColor:'#e8ff47',backgroundColor:'#e8ff4720',borderWidth:2,pointBackgroundColor:'#e8ff47',pointRadius:5,tension:0.3,fill:true}]},options:{responsive:true,plugins:{legend:{display:false}},scales:{x:{ticks:{color:'#888',font:{size:11}},grid:{color:'#222'}},y:{ticks:{color:'#888',font:{size:11}},grid:{color:'#222'},beginAtZero:false}}}});}
 function selectProgressDay(dow){localStorage.setItem('gymtracker_progressDay',dow);renderProgreso();}
 // --- Progresión: una fila por ejercicio, cada una con su escala. Al tocarla se abre su gráfica ---
-let ejercicioAbierto=null;
+let ejercicioAbierto=null,filasProgreso=[];
 // La serie más pesada de cada sesión, se hiciera el grupo que se hiciera: Elevaciones laterales sale en Push y en Torso.
-function marcasDe(data,nombre){
+// `maquina`: solo las de esa; null, las que no la tienen apuntada; sin poner, todas.
+function marcasDe(data,nombre,maquina){
   return [...data.sessions].sort((a,b)=>a.date.localeCompare(b.date)||(a.time||'').localeCompare(b.time||'')).map(s=>{
-    const ex=s.exercises.find(e=>e.name===nombre);
+    const ex=s.exercises.find(e=>e.name===nombre&&(maquina===undefined||(e.maquina||null)===maquina));
     const mejor=(ex?ex.sets:[]).map(x=>({kg:x.kg!==undefined?x.kg:x.value,reps:x.reps||0})).filter(x=>x.kg>0).sort((a,b)=>b.kg-a.kg||b.reps-a.reps)[0];
     return mejor?{date:s.date,...mejor}:null;
   }).filter(Boolean);
@@ -1799,21 +1841,28 @@ function lineaMini(marcas,color){
   const[x,y]=xy[xy.length-1];
   return`<svg class="prog-mini" viewBox="0 0 84 32" aria-hidden="true"><polyline points="${xy.map(v=>v.join()).join(' ')}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${x}" cy="${y}" r="4" fill="${color}" stroke="var(--bg2)" stroke-width="2"/></svg>`;
 }
+// Una fila por ejercicio; si se hace en dos máquinas y ya hay alguna apuntada, una por máquina
+function filasDe(data,nombre){
+  const varias=(MAQUINAS[nombre]||[]).map(m=>({clave:nombre+'|'+m,name:nombre,detalle:m,marcas:marcasDe(data,nombre,m)})).filter(f=>f.marcas.length);
+  if(!varias.length)return[{clave:nombre,name:nombre,marcas:marcasDe(data,nombre)}];
+  const sin=marcasDe(data,nombre,null);
+  return sin.length?[...varias,{clave:nombre,name:nombre,detalle:'Sin máquina apuntada',marcas:sin}]:varias;
+}
 function abreEjercicio(i,dow){
-  const nombre=PLAN[dow].exercises[i].name;
-  ejercicioAbierto=ejercicioAbierto===nombre?null:nombre;
+  const{clave}=filasProgreso[i];
+  ejercicioAbierto=ejercicioAbierto===clave?null:clave;
   renderDayChart(getData(),dow);
 }
 function renderDayChart(data,dow){
   const caja=document.getElementById('dayChartContainer');if(!caja)return;
   if(chartInstances.progressChart){chartInstances.progressChart.destroy();delete chartInstances.progressChart;}
-  const plan=PLAN[dow]||{},conPeso=(plan.exercises||[]).map((e,i)=>({i,name:e.name,unit:e.unit})).filter(e=>e.unit==='kg'||e.unit==='kg+').map(e=>({...e,marcas:marcasDe(data,e.name)}));
-  const hechos=conPeso.filter(e=>e.marcas.length),nunca=conPeso.filter(e=>!e.marcas.length);
+  const plan=PLAN[dow]||{},conPeso=(plan.exercises||[]).filter(e=>e.unit==='kg'||e.unit==='kg+').flatMap(e=>filasDe(data,e.name));
+  const hechos=filasProgreso=conPeso.filter(e=>e.marcas.length),nunca=conPeso.filter(e=>!e.marcas.length);
   if(!hechos.length){caja.innerHTML=`<div class="empty-state" style="padding:40px 20px"><div class="big" style="font-size:32px">📊</div><p>Todavía no hay pesos apuntados en ${plan.name||'este día'}.</p></div>`;return;}
   let html=`<div class="chart-container" style="border-left:3px solid ${plan.color}"><div class="chart-title" style="margin-bottom:2px">${plan.label}</div><div class="prog-nota">Tu serie más pesada y el cambio desde la vez anterior. Toca un ejercicio para ver su gráfica.</div>`;
-  hechos.forEach(e=>{
-    const m=e.marcas,ultima=m[m.length-1],abierto=e.name===ejercicioAbierto;
-    html+=`<button class="prog-fila" aria-expanded="${abierto}" onclick="abreEjercicio(${e.i},${dow})"><span class="prog-nombre">${e.name}<small>${formatDateShort(ultima.date)}</small></span>${lineaMini(m,plan.color)}<span class="prog-marca">${marca(ultima)}<small>${m.length>1?cambio(m[m.length-2],ultima):'primera vez'}</small></span></button>`;
+  hechos.forEach((e,i)=>{
+    const m=e.marcas,ultima=m[m.length-1],abierto=e.clave===ejercicioAbierto;
+    html+=`<button class="prog-fila" aria-expanded="${abierto}" onclick="abreEjercicio(${i},${dow})"><span class="prog-nombre">${e.name}<small>${e.detalle?e.detalle+' · ':''}${formatDateShort(ultima.date)}</small></span>${lineaMini(m,plan.color)}<span class="prog-marca">${marca(ultima)}<small>${m.length>1?cambio(m[m.length-2],ultima):'primera vez'}</small></span></button>`;
     if(abierto){
       const mejor=m.reduce((a,b)=>b.kg>a.kg||(b.kg===a.kg&&b.reps>a.reps)?b:a);
       html+=`<div class="prog-detalle">${m.length>1?'<div style="height:180px"><canvas id="progressChart"></canvas></div>':''}<div class="prog-nota" style="margin:8px 0 0">Tu mejor marca: <b>${marca(mejor)}</b>, el ${formatDateShort(mejor.date)} · ${m.length===1?'1 sesión':m.length+' sesiones'}</div></div>`;
@@ -1821,7 +1870,7 @@ function renderDayChart(data,dow){
   });
   if(nunca.length)html+=`<div class="prog-nota" style="margin:12px 0 0">Aún sin pesos: ${nunca.map(e=>e.name).join(', ')}.</div>`;
   caja.innerHTML=html+'</div>';
-  const abierto=hechos.find(e=>e.name===ejercicioAbierto),lienzo=document.getElementById('progressChart');
+  const abierto=hechos.find(e=>e.clave===ejercicioAbierto),lienzo=document.getElementById('progressChart');
   if(abierto&&lienzo&&typeof Chart!=='undefined')chartInstances.progressChart=graficaDe(lienzo,abierto.marcas,plan.color);
 }
 function graficaDe(lienzo,marcas,color){
