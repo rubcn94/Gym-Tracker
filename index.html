@@ -1906,97 +1906,6 @@ function graficaDe(lienzo,marcas,color){
         x:{type:'linear',min:x0,max:x1,afterBuildTicks:a=>{a.ticks=(x1-x0>4*864e5?[x0,(x0+x1)/2,x1]:x1>x0?[x0,x1]:[x0]).map(value=>({value}))},ticks:{...gris,align:'inner',maxRotation:0,autoSkip:false,callback:v=>formatDateShort(formatDate(new Date(v)))},grid:{display:false}},
         y:{grace:'12%',ticks:{...gris,maxTicksLimit:4,callback:v=>enKg(v)},grid:{color:'#262626'},border:{display:false}}}}});
 }
-const AI_SYSTEM_PROMPT = `Eres un entrenador personal experto. Genera un plan de entrenamiento semanal en formato JSON exacto para una app de gimnasio.
-
-FORMATO OBLIGATORIO (devuelve SOLO el JSON, sin markdown, sin explicaciones):
-{
-  "0": {"name":"Descanso","type":"rest","label":"Descanso Total","color":"#555"},
-  "1": {
-    "name":"Pierna A",
-    "group":"Pierna",
-    "type":"workout",
-    "label":"Descripción breve de la sesión",
-    "duration":55,
-    "color":"#1e90ff",
-    "warmup":"Descripción del calentamiento",
-    "exercises":[
-      {
-        "name":"Nombre del ejercicio en español",
-        "type":"fuerza",
-        "sets":4,
-        "reps":"6-8",
-        "rest":120,
-        "unit":"kg"
-      }
-    ]
-  }
-}
-
-REGLAS:
-- type del día: "workout" o "rest"
-- type del ejercicio: "fuerza" | "hipertrofia" | "acabado" | "core" | "cardio" | "movilidad" | "isometrico"
-- unit: "kg" (pesos libre o máquina), "reps" (ejercicio con peso corporal), "seg" (tiempo), "min" (minutos)
-- rest en segundos (0 si no hay descanso entre series)
-- sets: número entero
-- reps: string ("8-10", "12", "30 seg", etc.)
-- color: color hex representativo del día
-- Es una rotación sin días de la semana: las claves "1" a "6" son sesiones y "0" es el descanso. Usa solo las que hagan falta, empezando por "1"
-- name: nombre corto de la sesión, nunca un día de la semana. group: grupo muscular; repítelo en las que se alternan. El de piernas se llama "Pierna"
-- Los días de descanso solo necesitan: name, type, label, color
-- Entre 4-7 ejercicios por día de entrenamiento
-- Devuelve ÚNICAMENTE el objeto JSON, sin nada más`;
-
-async function generateAIPlan() {
-  const apiKey = (localStorage.getItem('gymtracker_apikey') || '').trim();
-  const prompt = (document.getElementById('aiPromptInput')?.value || '').trim();
-  if (!apiKey) { showToast('Introduce tu API key de Anthropic', ''); return; }
-  if (!prompt) { showToast('Describe tu entrenamiento primero', ''); return; }
-
-  const btn = document.getElementById('generateBtn');
-  btn.textContent = '⏳ Generando...'; btn.disabled = true;
-
-  try {
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true'
-      },
-      body: JSON.stringify({
-        model: 'claude-haiku-4-5-20251001',
-        max_tokens: 4000,
-        system: AI_SYSTEM_PROMPT,
-        messages: [{ role: 'user', content: prompt }]
-      })
-    });
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error?.message || `Error ${res.status}`);
-    }
-
-    const data = await res.json();
-    const text = data.content[0].text.trim();
-    const jsonStart = text.indexOf('{'), jsonEnd = text.lastIndexOf('}');
-    if (jsonStart === -1) throw new Error('Respuesta no válida');
-    const planJson = JSON.parse(text.slice(jsonStart, jsonEnd + 1));
-
-    if (!planJson[1] || !planJson[1].exercises) throw new Error('Plan incompleto');
-
-    PLAN = planJson;
-    localStorage.setItem('gymtracker_plan', JSON.stringify(PLAN));
-    invalidateHoy();
-    showToast('✅ Plan generado correctamente', 'success');
-    renderConfig();
-  } catch(e) {
-    showToast('❌ ' + (e.message || 'Error al generar'), '');
-  } finally {
-    if (btn) { btn.textContent = '✨ Generar plan'; btn.disabled = false; }
-  }
-}
-
 function resetPlan() {
   PLAN = DEFAULT_PLAN;
   localStorage.removeItem('gymtracker_plan');
@@ -2005,18 +1914,11 @@ function resetPlan() {
   renderConfig();
 }
 
-function saveApiKey() {
-  const key = (document.getElementById('apiKeyInput')?.value || '').trim();
-  if (key) { localStorage.setItem('gymtracker_apikey', key); showToast('🔑 API key guardada', 'success'); }
-}
-
 function renderConfig(){
   const data=getData(),page=document.getElementById('pageConfig'),totalSessions=data.sessions.length,totalKB=Math.round(JSON.stringify(data).length/1024*10)/10;
   const folderName=backupDirHandle?backupDirHandle.name:'No configurada';
   const folderSub=backupDirHandle?`Guardando en: ${folderName}`:'Selecciona carpeta para backup automático';
   const hasCustomPlan=!!localStorage.getItem('gymtracker_plan');
-  const savedKey=localStorage.getItem('gymtracker_apikey')||'';
-  const planDays=Object.values(PLAN).filter(d=>d.type==='workout').map(d=>d.label).join(', ');
 
   page.innerHTML=`
   <div class="card-title" style="margin-bottom:12px">Datos</div>
@@ -2026,32 +1928,12 @@ function renderConfig(){
   <div class="config-row" onclick="selectBackupFolder()"><div class="config-row-left"><div class="config-row-label">📂 Backup automático en carpeta</div><div class="config-row-sub">${folderSub}</div></div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></div>
   <div class="config-row" onclick="CopiaNube.ahora()"><div class="config-row-left"><div class="config-row-label">☁️ Copia en mi servidor</div><div class="config-row-sub" id="nubeEstado">${CopiaNube.estado()}</div></div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg></div>
 
-  <div class="card-title" style="margin:24px 0 12px">✨ Plan IA con Claude</div>
-  <div class="card" style="padding:16px">
-    <div style="font-size:13px;color:var(--text2);margin-bottom:12px">
-      Plan actual: <b style="color:${hasCustomPlan?'var(--accent)':'#fff'}">${hasCustomPlan?'Personalizado ✓':'Por defecto'}</b>
-      ${hasCustomPlan?`<br><span style="font-size:11px;color:#555">${planDays}</span>`:''}
-    </div>
-    <label style="font-size:12px;color:var(--text2);display:block;margin-bottom:4px">API Key de Anthropic</label>
-    <div style="display:flex;gap:8px;margin-bottom:14px">
-      <input id="apiKeyInput" type="password" placeholder="sk-ant-..." value="${savedKey}"
-        style="flex:1;background:var(--bg3);border:1px solid #333;border-radius:10px;padding:10px 12px;color:var(--text);font-size:13px;outline:none"
-        onfocus="this.style.borderColor='var(--accent)'" onblur="this.style.borderColor='#333'">
-      <button onclick="saveApiKey()" style="background:var(--bg3);border:1px solid #333;border-radius:10px;padding:10px 14px;color:var(--text);font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap">Guardar</button>
-    </div>
-    <label style="font-size:12px;color:var(--text2);display:block;margin-bottom:4px">Describe tu entrenamiento</label>
-    <textarea id="aiPromptInput" placeholder="Ej: Voy al gym 4 días a la semana, quiero ganar músculo. Tengo acceso a máquinas, mancuernas y barra. Hago Lunes/Miércoles/Viernes/Sábado. Nivel intermedio, llevo 1 año entrenando."
-      style="width:100%;background:var(--bg3);border:1px solid #333;border-radius:10px;padding:12px;color:var(--text);font-size:13px;outline:none;resize:vertical;min-height:100px;font-family:inherit;box-sizing:border-box"
-      onfocus="this.style.borderColor='var(--accent)'" onblur="this.style.borderColor='#333'"></textarea>
-    <button id="generateBtn" onclick="generateAIPlan()" style="width:100%;margin-top:10px;background:var(--accent);border:none;color:#000;padding:13px;border-radius:12px;font-size:15px;font-weight:800;cursor:pointer">✨ Generar plan</button>
-    ${hasCustomPlan?`<button onclick="resetPlan()" style="width:100%;margin-top:8px;background:transparent;border:1px solid #444;color:var(--text2);padding:11px;border-radius:12px;font-size:14px;font-weight:600;cursor:pointer">Restaurar plan original</button>`:''}
-  </div>
+  ${hasCustomPlan?`<div class="config-row" onclick="resetPlan()"><div class="config-row-left"><div class="config-row-label">↩️ Restaurar plan original</div><div class="config-row-sub">Ahora usas una rutina personalizada</div></div></div>`:''}
 
   <div class="card-title" style="margin:20px 0 12px">Información</div>
   <div class="card" style="font-size:13px;color:var(--text2);line-height:1.8">
     <div>💡 App PWA - Funciona sin internet</div>
     <div>💡 Los datos se guardan localmente en tu dispositivo</div>
-    <div>💡 La API key se guarda solo en este dispositivo</div>
   </div>
   <button class="danger-btn" onclick="confirmClear()">🗑 Borrar todos los datos</button>`;
 }
@@ -2112,6 +1994,7 @@ try{
   }
 }catch(e){}
 const savedPage=localStorage.getItem('gymtracker_currentPage')||'Hoy';
+localStorage.removeItem('gymtracker_apikey'); // de cuando la app generaba planes con IA; ya no se usa
 migrateSessionDows();
 if(marcaMaquinasAntiguas(getData()))saveData(getData(),true);
 goPage(savedPage);
