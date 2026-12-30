@@ -1,5 +1,5 @@
 // Service Worker para GymTracker PWA
-const CACHE_NAME = 'gymtracker-v23';
+const CACHE_NAME = 'gymtracker-v24';
 const STATIC_ASSETS = [
   './manifest.json',
   './icon-192.png',

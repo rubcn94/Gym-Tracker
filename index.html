@@ -1106,24 +1106,26 @@ const MAQUINAS={
   'Dominadas o jalón':['Polea','Máquina'],
   'Dominadas lastradas o jalón':['Polea','Máquina']
 };
-// Entrenos de antes de poder elegirla: los días de más peso fueron en la Amarilla y en la Polea (lo dijo el usuario el 30/12/2026).
+// Entrenos de antes de poder elegirla: los días de más peso fueron en la Amarilla y, en el jalón, en la Máquina (lo dijo el usuario el 30/12/2026).
 // Cuenta kilos y repeticiones juntos (máximo estimado a 1 rep). Entre `hasta` y `desde` no está claro y se queda sin marcar.
 const MAQUINA_POR_PESO={
   'Press de pecho en máquina':{menos:'Negra',hasta:65,mas:'Amarilla',desde:75},
-  'Dominadas o jalón':{menos:'Máquina',hasta:75,mas:'Polea',desde:95},
-  'Dominadas lastradas o jalón':{menos:'Máquina',hasta:75,mas:'Polea',desde:95}
+  'Dominadas o jalón':{menos:'Polea',hasta:75,mas:'Máquina',desde:95},
+  'Dominadas lastradas o jalón':{menos:'Polea',hasta:75,mas:'Máquina',desde:95}
 };
 // Una sola vez por historial: `maquinasAntiguas` se guarda con los datos, así también vale al importar una copia vieja
 function marcaMaquinasAntiguas(data){
-  if(data.maquinasAntiguas||!data.sessions.length)return false;
+  if(data.maquinasAntiguas===2||!data.sessions.length)return false;
+  const alReves=data.maquinasAntiguas===true; // la v23 marcó el jalón al revés: solo se da la vuelta a eso
   data.sessions.filter(s=>s.date<='2026-12-30').forEach(s=>s.exercises.forEach(e=>{
     const r=MAQUINA_POR_PESO[e.name];
-    if(!r||e.maquina)return;
+    if(!r||(alReves?r.mas!=='Máquina'||!e.maquina:e.maquina))return;
     const max=Math.max(0,...e.sets.map(x=>(+x.kg||0)*(1+(+x.reps||0)/30)));
     if(max>=r.desde)e.maquina=r.mas;
     else if(max>=20&&max<=r.hasta)e.maquina=r.menos; // por debajo de 20 es peso corporal o un dato mal apuntado
   }));
-  return data.maquinasAntiguas=true;
+  data.maquinasAntiguas=2;
+  return true;
 }
 function selectorMaquina(nombre,id,elegida,luego=''){
   if(!MAQUINAS[nombre])return'';
