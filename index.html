@@ -510,6 +510,15 @@ const DEFAULT_PLAN = {
         "unit": "kg"
       },
       {
+        "name": "Curl femoral sentado",
+        "type": "acabado",
+        "sets": 3,
+        "reps": "10-15",
+        "rest": 60,
+        "unit": "kg",
+        "tip": "Sentado crece más que tumbado, porque la cadera va doblada. Si la máquina está ocupada, tumbado."
+      },
+      {
         "name": "Gemelos",
         "type": "acabado",
         "sets": 2,
@@ -526,15 +535,6 @@ const DEFAULT_PLAN = {
         "rest": 60,
         "unit": "reps",
         "tip": "⇄ Superserie con los gemelos: descansa 60 s después de hacer los dos; la tercera serie va sola. Calidad, no cantidad: en la plancha, codos adelantados y glúteo apretado 20-30 s rinden más que aguantar minutos."
-      },
-      {
-        "name": "Curl femoral sentado",
-        "type": "acabado",
-        "sets": 3,
-        "reps": "10-15",
-        "rest": 60,
-        "unit": "kg",
-        "tip": "Sentado crece más que tumbado, porque la cadera va doblada. Si la máquina está ocupada, tumbado."
       }
     ]
   },
@@ -773,24 +773,6 @@ const DEFAULT_PLAN = {
         "tip": "Arriba del todo, espinilla vertical. Pies más cerca: más cuádriceps; más lejos: más femoral."
       },
       {
-        "name": "Gemelos",
-        "type": "acabado",
-        "sets": 2,
-        "reps": "12-20",
-        "rest": 0,
-        "unit": "kg",
-        "tip": "⇄ Superserie con los abdominales: al acabar pasa directo. De pie con la rodilla estirada y las puntas un poco hacia fuera. Baja hasta el máximo estiramiento. Al fallar, sigue con medias repeticiones desde abajo hasta no poder más."
-      },
-      {
-        "name": "Abdominales",
-        "type": "core",
-        "sets": 3,
-        "reps": "12-15",
-        "rest": 60,
-        "unit": "reps",
-        "tip": "⇄ Superserie con los gemelos: descansa 60 s después de hacer los dos; la tercera serie va sola. Calidad, no cantidad: en la plancha, codos adelantados y glúteo apretado 20-30 s rinden más que aguantar minutos."
-      },
-      {
         "name": "Curl femoral sentado",
         "type": "acabado",
         "sets": 3,
@@ -806,11 +788,29 @@ const DEFAULT_PLAN = {
         "rest": 60,
         "unit": "kg",
         "tip": "Respaldo reclinado hacia atrás. Última serie descendente: al fallo, baja ~30 % el peso y sigue."
+      },
+      {
+        "name": "Gemelos",
+        "type": "acabado",
+        "sets": 2,
+        "reps": "12-20",
+        "rest": 60,
+        "unit": "kg",
+        "tip": "De pie con la rodilla estirada y las puntas un poco hacia fuera. Baja hasta el máximo estiramiento. Al fallar, sigue con medias repeticiones desde abajo hasta no poder más."
+      },
+      {
+        "name": "Abdominales",
+        "type": "core",
+        "sets": 3,
+        "reps": "12-15",
+        "rest": 45,
+        "unit": "reps",
+        "tip": "Calidad, no cantidad: en la plancha, codos adelantados y glúteo apretado 20-30 s rinden más que aguantar minutos."
       }
     ]
   }
 };
-const PLAN_VERSION = 'recomp-2026-12c';
+const PLAN_VERSION = 'recomp-2026-12b';
 let PLAN = (() => {
   try {
     const p = localStorage.getItem('gymtracker_plan');
@@ -818,8 +818,6 @@ let PLAN = (() => {
     if (localStorage.getItem('gymtracker_plan_version') !== PLAN_VERSION) {
       if (p) localStorage.setItem('gymtracker_plan_backup', p);
       localStorage.removeItem('gymtracker_plan');
-      // La sesión a medias va por posición: con otro orden caería en otro ejercicio. Lo hecho ya está en el historial
-      localStorage.removeItem('gymtracker_temp');
       localStorage.setItem('gymtracker_plan_version', PLAN_VERSION);
       return DEFAULT_PLAN;
     }
