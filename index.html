@@ -39,7 +39,7 @@
     .warmup-box { background: #1e2a0f; border: 1px solid #3a5a10; border-radius: 10px; padding: 12px; margin: 12px 0; }
     .warmup-box .wlabel { font-size: 11px; color: #8fba30; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 5px; }
     .warmup-box p { font-size: 13px; color: #ccc; line-height: 1.5; }
-    .exercise-block { background: var(--bg3); border-radius: 12px; padding: 14px; margin-bottom: 10px; }
+    .exercise-block { background: var(--bg3); border-radius: 12px; padding: 14px; margin-bottom: 10px; scroll-margin-top: 120px; }
     .ex-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
     .ex-name { font-size: 15px; font-weight: 700; }
     .ex-type { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 10px; text-transform: uppercase; }
@@ -1006,7 +1006,7 @@ async function autoBackupToFolder(silent) {
 }
 // --- Sesión a medias: lo que se va apuntando en «Hoy» ---
 // `data`: cada serie, por «ejercicio_serie». `pend`: lo tocado que aún no está en el historial («m_» es la máquina; «x_», km, cinta y pulso).
-// `ejs`: cómo eran los ejercicios al empezarla, para poder guardarla aunque cambie la rutina. `antes`: otra sesión que no se pudo guardar.
+// `auto`: lo que puso la app al tocar ✓ sin escribir nada. `ejs`: cómo eran los ejercicios al empezarla, para poder guardarla aunque cambie la rutina. `antes`: otra sesión que no se pudo guardar.
 // Al historial pasa solo lo pendiente, y en todo lo demás manda el historial: así no vuelve un dato que ya se corrigió.
 const num=v=>parseFloat(v)||0;
 const conPeso=ex=>(ex.unit==='kg'||ex.unit==='kg+')&&!['core','cardio','movilidad','isometrico'].includes(ex.type);
@@ -1053,6 +1053,7 @@ function sincroniza(){
     ex.sets.forEach((x,n)=>{
       const k=i+'_'+n;
       if(t.pend[k]||mismaSerie(t.data[k]||{},x))return;
+      if(t.auto)delete t.auto[k];
       t.data[k]=x.value!==undefined?{value:String(x.value||''),done:!!x.done}:{kg:String(x.kg||''),reps:String(x.reps||''),done:!!x.done};
     });
     if(MAQUINAS[e.name]&&!t.pend['m_'+i])t.maquinas={...t.maquinas,[i]:ex.maquina};
@@ -1264,30 +1265,37 @@ function eligeMaquina(btn){ // tocar la marcada la desmarca
 }
 function maquinaDe(id){const b=document.querySelector(`#maq_${id} [aria-pressed=true]`);return b?b.dataset.m:undefined;}
 // Al cambiar de máquina, las casillas enseñan lo último que se hizo en esa
-function ponUltimas(nombre,maquina,series,casilla){
-  const ultimas=getLastExerciseValues(nombre,maquina)||[];
+function ponUltimas(nombre,maquina,series,casilla,esta){
+  const ultimas=getLastExerciseValues(nombre,maquina,esta)||[];
   for(let s=0;s<series;s++)['kg','reps'].forEach(q=>{const e=document.getElementById(casilla(q,s));if(e)e.placeholder=(ultimas[s]&&ultimas[s][q])||q;});
 }
 function cambiaMaquina(dow,exIdx){
   const ex=PLAN[dow].exercises[exIdx],m=maquinaDe(`${dow}_${exIdx}`);
-  ponUltimas(ex.name,m,ex.sets,(q,s)=>`inp_${q}_${dow}_${exIdx}_${s}`);
   const t=borradorDe(dow);
+  ponUltimas(ex.name,m,ex.sets,(q,s)=>`inp_${q}_${dow}_${exIdx}_${s}`,t);
   t.maquinas={...t.maquinas,[exIdx]:m};
+  for(let s=0;s<ex.sets;s++){ // lo que puso la app al tocar ✓ era de la otra máquina: se cambia por lo de esta
+    const clave=exIdx+'_'+s,puso=(t.auto||{})[clave],suyas=casillas(dow,exIdx,s);
+    if(!puso)continue;
+    Object.keys(puso).forEach(q=>{if(suyas[q].value===puso[q])suyas[q].value=puso[q]=valorGris(suyas[q]);});
+    apunta(dow,clave,valoresDe(suyas));
+  }
   apunta(dow,'m_'+exIdx);scheduleAutoSave();
 }
 function cambiaMaquinaNueva(dow,exIdx){
   const ex=PLAN[dow].exercises[exIdx];
   ponUltimas(ex.name,maquinaDe(`edit_${exIdx}`),ex.sets,(q,s)=>`edit_${q}_${exIdx}_${s}`);
 }
-function getLastExerciseValues(exName,maquina){
-  const data=getData();
+// Lo de la última vez en ese ejercicio. `esta` es la sesión que se está haciendo, que no cuenta.
+// Si se hace en dos máquinas, vale lo de la elegida y nada más: sin elegir, no se sabe qué peso toca
+function getLastExerciseValues(exName,maquina,esta){
+  if(MAQUINAS[exName]&&!maquina)return null;
   let best=null;
-  data.sessions.forEach(session=>{
+  getData().sessions.forEach(session=>{
+    if(esta&&session.date===esta.date&&session.dow===esta.dow)return;
     const ex=session.exercises.find(e=>e.name===exName);
     if(!ex||(maquina&&ex.maquina!==maquina))return;
-    // Ignorar sesiones "vacías" (borradores autoguardados sin datos reales)
-    const hasData=ex.sets.some(s=>s.done||(s.kg||s.value));
-    if(!hasData)return;
+    if(!ex.sets.some(s=>s.kg||s.reps||s.value))return; // en blanco, o marcado sin apuntar nada
     if(!best||session.date>best.date||(session.date===best.date&&session.time>best.time)){
       best={date:session.date,time:session.time,sets:ex.sets};
     }
@@ -1299,7 +1307,7 @@ function renderExerciseInput(ex,idx,dow,small){
   const isWeightEx = ex.unit==='kg' || ex.unit==='kg+';
   const isCoreEx = ex.type==='core' || ex.type==='cardio' || ex.type==='movilidad' || ex.type==='isometrico';
   const t = enCurso(), maquina = t&&t.dow===dow&&t.maquinas?t.maquinas[idx]:undefined;
-  const lastSets = getLastExerciseValues(ex.name,maquina);
+  const lastSets = getLastExerciseValues(ex.name,maquina,{date:hoyRenderedOn,dow});
 
   let html=`<div class="exercise-block" id="exblock_${idx}"><div class="ex-header"><div class="ex-name">${ex.name}</div><div class="ex-type ${ex.type}">${ex.type}</div></div><div class="ex-prescription">${ex.sets} series · ${repsText(ex)}${ex.rest>0?' · '+formatRest(ex.rest)+' descanso':''}</div>`;
   if(Array.isArray(ex.cluster)&&ex.cluster.length>1){
@@ -1366,20 +1374,49 @@ function casillas(dow,exIdx,setIdx){
   return r;
 }
 const valoresDe=c=>Object.fromEntries(Object.entries(c).map(([q,e])=>[q,e.value]));
+const valorGris=e=>num(e.placeholder)?e.placeholder:''; // lo de la última vez; sin nada, pone «kg» o «reps»
 function onSetChange(dow,exIdx,setIdx){
-  const clave=`${exIdx}_${setIdx}`,v=valoresDe(casillas(dow,exIdx,setIdx)),d=borradorDe(dow).data[clave];
+  const clave=`${exIdx}_${setIdx}`,v=valoresDe(casillas(dow,exIdx,setIdx)),t=borradorDe(dow),d=t.data[clave],puso=(t.auto||{})[clave];
   if(d&&Object.keys(v).every(q=>v[q]===(d[q]||'')))return; // al salir de la casilla avisa otra vez de lo mismo
+  if(puso)Object.keys(puso).forEach(q=>{if(v[q]!==puso[q])delete puso[q];}); // ya es suyo, no de la app
   apunta(dow,clave,v);
   scheduleAutoSave();
 }
 function toggleDone(dow,exIdx,setIdx){
   const btn=document.getElementById(`done_${dow}_${exIdx}_${setIdx}`);
   if(!btn)return;
-  const isDone=btn.classList.toggle('done'),suyas=casillas(dow,exIdx,setIdx);
+  const isDone=btn.classList.toggle('done'),suyas=casillas(dow,exIdx,setIdx),clave=`${exIdx}_${setIdx}`,t=borradorDe(dow);
   btn.textContent=isDone?'✓':'○';
+  if(isDone)rellena(t,clave,suyas,PLAN[dow].exercises[exIdx].name,maquinaDe(`${dow}_${exIdx}`));
+  else vaciaLoPuesto(t,clave,suyas);
   Object.values(suyas).forEach(e=>e.classList.toggle('completed',isDone));
-  apunta(dow,`${exIdx}_${setIdx}`,{...valoresDe(suyas),done:isDone});
+  apunta(dow,clave,{...valoresDe(suyas),done:isDone});
   scheduleAutoSave(500); // más rápido que al escribir
+  if(isDone)trasLaSerie(dow,exIdx,clave);
+  else if(restTimerState&&restTimerState.auto&&restTimerState.dow===dow&&restTimerState.serie===clave)quitaDescanso();
+}
+// ✓ con casillas vacías: se hizo lo mismo que la última vez. En `auto` queda lo que ha puesto la app, para poder quitarlo
+function rellena(t,clave,suyas,nombre,maquina){
+  const puso={};
+  Object.entries(suyas).forEach(([q,e])=>{if(e.value===''&&!e.validity.badInput)e.value=puso[q]=valorGris(e);});
+  if(!Object.keys(puso).length)return;
+  t.auto={...t.auto,[clave]:puso};
+  if(MAQUINAS[nombre]&&!maquina&&MAQUINAS[nombre].some(m=>getLastExerciseValues(nombre,m,t)))showToast('Elige la máquina y pongo los pesos de la última vez','',4000);
+}
+function vaciaLoPuesto(t,clave,suyas){
+  Object.entries((t.auto||{})[clave]||{}).forEach(([q,v])=>{if(suyas[q]&&suyas[q].value===v)suyas[q].value='';});
+  if(t.auto)delete t.auto[clave];
+}
+// Arranca el descanso. En una superserie, el primero de los dos no descansa: pasa al otro
+function trasLaSerie(dow,exIdx,clave){
+  const ejs=PLAN[dow].exercises,ex=ejs[exIdx],deSuper=e=>!!e&&/^⇄/.test(e.tip||'');
+  if(ex.rest>0){
+    const st=restTimerState;
+    // Si ya lo había arrancado él al acabar esta serie, sigue por donde va
+    if(st&&st.running&&st.dow===dow&&st.exIdx===exIdx&&st.secs===ex.rest&&!st.serie)st.serie=clave;
+    else{startRest(ex.rest,dow,exIdx);restTimerState.serie=clave;restTimerState.auto=true;}
+    saveRestState();
+  }else if(deSuper(ex)&&deSuper(ejs[exIdx+1]))document.getElementById('exblock_'+(exIdx+1)).scrollIntoView({behavior:'smooth',block:'start'});
 }
 function restoreTempInputs(dow){
   if(!tempSession||tempSession.dow!==dow)return;
@@ -1447,14 +1484,23 @@ function swCancelNotify() {
     if (reg.active) reg.active.postMessage({ type: 'CANCEL_NOTIFICATION' });
   });
 }
+function descansoSinEmpezar(st){
+  const lbl=document.getElementById(`timerLabel_${st.dow}_${st.exIdx}`)||document.getElementById(`timerLabel_edit_${st.exIdx}`);
+  const btn=document.getElementById(`timerBtn_${st.dow}_${st.exIdx}`)||document.getElementById(`timerBtn_edit_${st.exIdx}`);
+  if(lbl)lbl.innerHTML=`Descanso: <b>${formatRest(st.secs)}</b>`;
+  if(btn){btn.textContent='⏱ Iniciar';btn.style.background='var(--accent)';btn.style.color='#000';}
+}
+function quitaDescanso(){
+  if(restRafId){cancelAnimationFrame(restRafId);restRafId=null;}
+  descansoSinEmpezar(restTimerState);
+  restTimerState=null;saveRestState();swCancelNotify();
+  document.getElementById('floatingTimer').classList.remove('active');document.body.classList.remove('has-timer');
+}
 function startRest(secs,dow,exIdx){
   if(restRafId){cancelAnimationFrame(restRafId);restRafId=null;}
   // Resetear botón y label del timer anterior si es un ejercicio diferente
   if(restTimerState&&(restTimerState.dow!==dow||restTimerState.exIdx!==exIdx)){
-    const prevLbl=document.getElementById(`timerLabel_${restTimerState.dow}_${restTimerState.exIdx}`)||document.getElementById(`timerLabel_edit_${restTimerState.exIdx}`);
-    const prevBtn=document.getElementById(`timerBtn_${restTimerState.dow}_${restTimerState.exIdx}`)||document.getElementById(`timerBtn_edit_${restTimerState.exIdx}`);
-    if(prevLbl)prevLbl.innerHTML=`Descanso: <b>${formatRest(restTimerState.secs)}</b>`;
-    if(prevBtn){prevBtn.textContent='⏱ Iniciar';prevBtn.style.background='var(--accent)';prevBtn.style.color='#000';}
+    descansoSinEmpezar(restTimerState);
   }
   const exName=PLAN[dow]&&PLAN[dow].exercises[exIdx]?PLAN[dow].exercises[exIdx].name:'';
   const endTime=Date.now()+secs*1000;
@@ -1591,6 +1637,7 @@ function saveSession(dow){
   if(!saveData(data))return; // no se ha guardado: la sesión a medias se queda en pantalla
   clearTimeout(autoSaveTimer);autoSaveTimer=null;
   clearTempSession();
+  if(restTimerState&&restTimerState.auto)quitaDescanso(); // el de la última serie ya no hace falta
   showToast('✅ Sesión guardada','success');setTimeout(verLista,600);
 }
 let calendarMonth=null,selectedCalDate=null;
