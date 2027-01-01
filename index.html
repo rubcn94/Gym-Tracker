@@ -1608,7 +1608,10 @@ window.addEventListener('pagehide',()=>doAutoSave());
 window.addEventListener('storage',e=>{
   if(e.key!==null&&e.key!==STORAGE_KEY&&e.key!=='gymtracker_temp')return;
   const t=leeBorrador();
-  if(!hayPendiente()&&(!t||!tempSession||t.dow===tempSession.dow))tempSession=t;
+  if(!hayPendiente()&&(!t||!tempSession||t.dow===tempSession.dow)){
+    tempSession=t;
+    if(t){t.pend={};delete t.antes;} // lo que le falte por guardar es cosa de la otra, que puede seguir cambiándolo
+  }
   invalidateHoy();
   if(!document.hidden&&currentPage==='Hoy'&&!(document.activeElement&&document.activeElement.tagName==='INPUT'))renderHoy();
 });
@@ -1623,7 +1626,7 @@ function doAutoSave(){
   if(!hayPendiente())return true;
   const data=getData();
   aplicaBorrador(data,tempSession);
-  if(!saveData(data))return false;
+  if(!saveData(data)){scheduleAutoSave(30000);return false;} // se reintenta, y vuelve a avisar
   tempSession.pend={};delete tempSession.antes;
   saveTempSession();
   const badge=document.getElementById('autosaveBadge');

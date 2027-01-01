@@ -85,6 +85,11 @@ class Peticion(BaseHTTPRequestHandler):
             return self.responde(404, b"no", ".html")
         self.responde(200, s.sitio[nombre], Path(nombre).suffix)
 
+    def do_PUT(self):  # hace del servidor de la copia
+        self.server.pedidos.append("PUT " + self.path)
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.responde(200, b"", ".json")
+
     def responde(self, codigo: int, cuerpo: bytes, tipo: str):
         self.send_response(codigo)
         self.send_header("Content-Type", TIPOS[tipo])

@@ -1,4 +1,6 @@
 """La sesión a medias: un entreno normal, retomarlo, corregir por el medio, cerrar de golpe y cambiar de día."""
+import hashlib
+
 import pytest
 
 from conftest import ESTA, PUBLICADA, archivos, aviso, dia, elige, esconde, guardado, hechas, historial, llena, marca, meses, pestana, serie, sesion, sesiones, vacia_relleno
@@ -185,6 +187,35 @@ def test_primera_serie_y_apagon(movil):
     s = sesiones(q, dia(0))
     assert len(s) == 1 and hechas(s[0]) == 1 and len(s[0]["exercises"]) == 7
     assert serie(s[0], "Dominadas o jalón", 0) == {"kg": 70, "reps": 9, "done": True, "unit": "kg+"}
+
+
+def test_la_copia_del_servidor_lleva_la_ultima_serie(movil, servidor):
+    """Al esconder la app se guarda y se sube a la vez: primero, guardar."""
+    movil.pon(meses(), gymtracker_nube={"clave": "ab" * 32, "url": servidor.casa + "/nube"})
+    p = movil.abre()
+    elige(p, 4)
+    marca(p, 4, 0, 0, 60, 8)
+    esconde(p)
+    p.wait_for_function("localStorage.getItem('gymtracker_nube_hecho')")
+    datos = p.evaluate("localStorage.getItem('gymtracker_data')")
+    assert len(sesiones(p)) == 71 and guardado(p, "gymtracker_nube_hecho")["huella"] == hashlib.sha256(datos.encode()).hexdigest()
+    assert servidor.pedidos.count("PUT /nube/copia-gym") == 1
+
+
+def test_cardio_con_km_y_pulso(movil):
+    movil.pon(meses())
+    p = movil.abre()
+    elige(p, 1)
+    p.fill("#inp_km_1_1", "2.4")
+    p.evaluate("Object.assign(HR._state,{connected:true,bpm:140})")
+    p.evaluate("HR.toggleRec(1,0)")
+    p.evaluate("for(let i=0;i<60;i++)HR._state.samples.push([Date.now()+i*1000,150])")
+    p.evaluate("HR.toggleRec(1,0)")
+    p.locator("#done_1_0_0").tap()
+    p.wait_for_timeout(900)
+    a, b = sesiones(p, dia(0), 1)[0]["exercises"]
+    assert (a["speed"], a["incline"], a["hr"]["avg"], a["hr"]["secs"]) == (8, 1, 150, 59) and a["sets"][0]["done"]
+    assert b["km"] == 2.4
 
 
 def test_app_abierta_toda_la_noche(movil):
