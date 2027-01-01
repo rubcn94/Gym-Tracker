@@ -1993,37 +1993,97 @@ function exportData(){
   showToast('📤 Backup exportado','success');
 }
 function importData(){document.getElementById('importFile').click();}
+// La clave que lleva ahora cada sesión en `dow`, por su nombre. Cambiaron en mayo de 2026 y el historial se convirtió; las copias de antes traen las viejas
+const CLAVES={'Full Body Fuerza':0,'Espalda + Bíceps':2,'Cardio + Isométricos + Movilidad':3,'Pecho + Tríceps':4,'Hombros + Core':5,'Piernas':6,'Pierna B + Hombros':6};
+Object.entries(DEFAULT_PLAN).forEach(([dow,plan])=>{if(plan.label)CLAVES[plan.label]=parseInt(dow);});
+const claveDe=s=>s.label in CLAVES?CLAVES[s.label]:s.dow;
+const diaYClave=s=>s.date+'|'+claveDe(s);
 // Importar junta: añade lo que falta y no toca lo que ya hay. Para empezar de cero, antes se borran los datos en Config.
 function juntaDatos(tengo,llega){
-  const clave=s=>s.date+'|'+s.dow,ya=new Set(tengo.sessions.map(clave)),nuevas=llega.sessions.filter(s=>!ya.has(clave(s)));
+  const ya=new Set(tengo.sessions.map(diaYClave)),nuevas=llega.sessions.filter(s=>!ya.has(diaYClave(s)));
+  nuevas.forEach(s=>{s.dow=claveDe(s);if(!s.time)s.time='00:00';});
   tengo.sessions=[...tengo.sessions,...nuevas].sort((a,b)=>b.date.localeCompare(a.date)||b.time.localeCompare(a.time));
   const dias=new Set(tengo.weights.map(w=>w.date));
   tengo.weights=[...tengo.weights,...(llega.weights||[]).filter(w=>!dias.has(w.date))].sort((a,b)=>String(a.date).localeCompare(String(b.date)));
   return nuevas.length;
 }
+// --- Entrenos que aquí se quedaron con menos series que en la copia (pasaba al tocar algo justo después de guardar) ---
+const clon=x=>JSON.parse(JSON.stringify(x)),series=n=>n===1?'1 serie':n+' series';
+const conDatos=x=>!!(x.done||num(x.kg)||num(x.reps)||num(x.value));
+const cuantas=s=>s.exercises.reduce((n,e)=>n+e.sets.filter(conDatos).length,0);
+// La de ese día y clave. Si hay dos, la que más series tenga
+const masCompleta=(data,clave)=>data.sessions.filter(s=>diaYClave(s)===clave).sort((a,b)=>cuantas(b)-cuantas(a))[0];
+// Pone en `mia` las series que tiene en blanco y devuelve cuántas. Lo que tenga algo apuntado se queda, y no junta pesos de dos máquinas
+function completa(mia,suya){
+  let puestas=0;
+  suya.exercises.forEach(e=>{
+    const ex=mia.exercises.find(x=>x.name===e.name),antes=puestas;
+    if(!ex){if(e.sets.some(conDatos)){mia.exercises.push(clon(e));puestas+=e.sets.filter(conDatos).length;}return;}
+    if(ex.maquina&&e.maquina&&ex.maquina!==e.maquina)return;
+    e.sets.forEach((x,i)=>{
+      if(ex.sets[i]?conDatos(ex.sets[i])||!conDatos(x):ex.sets.length!==i)return;
+      ex.sets[i]=clon(x);if(conDatos(x))puestas++;
+    });
+    if(puestas===antes)return;
+    if(e.maquina)ex.maquina=e.maquina;
+    ['km','speed','incline','hr'].forEach(q=>{if(!ex[q]&&e[q])ex[q]=e[q];});
+  });
+  return puestas;
+}
+function incompletas(tengo,llega){
+  return [...new Set(llega.sessions.map(diaYClave))].map(k=>masCompleta(llega,k)).filter(s=>{
+    const mia=masCompleta(tengo,diaYClave(s));
+    return mia&&cuantas(s)>cuantas(mia)&&completa(clon(mia),s)>0;
+  });
+}
+// Pregunta una a una: puede que le falten series porque se quitaron a mano
+function ofreceCompletar(lista){
+  const[s,...resto]=lista,mia=s&&masCompleta(getData(),diaYClave(s));
+  if(!s)return;
+  if(!mia)return ofreceCompletar(resto);
+  const faltan=completa(clon(mia),s),btn=document.getElementById('modalConfirmBtn');
+  document.getElementById('modalTitle').textContent='¿Completar este entreno?';
+  document.getElementById('modalMsg').textContent=`${mia.label}, ${formatDateLong2(mia.date)}: aquí tiene ${series(cuantas(mia))} y en la copia, ${cuantas(s)}. ¿Añado ${faltan===1?'la que falta':'las '+faltan+' que faltan'}? Lo que ya tienes apuntado no cambia.`;
+  btn.textContent='Completar';btn.style.background='var(--accent)';btn.style.color='#000';
+  btn.onclick=()=>{
+    const data=getData(),esta=masCompleta(data,diaYClave(s)),n=esta?completa(esta,s):0;
+    if(n&&saveData(data)){invalidateHoy();showToast(`✅ ${n===1?'1 serie recuperada':n+' series recuperadas'}`,'success');}
+    closeModal();
+  };
+  alCerrarModal=()=>ofreceCompletar(resto);
+  document.getElementById('modalOverlay').classList.add('open');
+}
+const esSesion=s=>!!s&&typeof s.date==='string'&&Array.isArray(s.exercises)&&s.exercises.every(e=>!!e&&Array.isArray(e.sets));
 let ultimoArchivo=''; // qué se eligió al importar y qué traía: el aviso dura poco y es fácil coger otra copia
 function handleImport(e){
   const file=e.target.files[0];if(!file)return;
   const nombre=file.name.replace(/[&<>]/g,x=>`&#${x.charCodeAt(0)};`),reader=new FileReader();
   reader.onload=ev=>{
+    let faltan=[];
     try{
-      const d=JSON.parse(ev.target.result);if(!Array.isArray(d.sessions))throw new Error('inválido');
-      const dias=d.sessions.map(s=>s.date).sort(),trae=d.sessions.length,t=getData();
+      const d=JSON.parse(ev.target.result);if(!Array.isArray(d.sessions)||!d.sessions.every(esSesion))throw new Error('inválido');
+      const dias=d.sessions.map(s=>s.date).sort(),trae=d.sessions.length,t=clon(getData());
       marcaMaquinasAntiguas(t);marcaMaquinasAntiguas(d);
       const n=juntaDatos(t,d);if(t.sessions.length)t.maquinasAntiguas=2;
-      saveData(t);invalidateHoy();
-      ultimoArchivo=`${nombre}: trae ${trae} entrenos${trae?` (${formatDateShort(dias[0])} – ${formatDateShort(dias[trae-1])})`:''}. ${n?`Añadidos ${n}`:'Ya los tenías todos'}. Total: ${t.sessions.length}.`;
-      showToast(`✅ ${n===1?'1 entreno añadido':n+' entrenos añadidos'} · ${t.sessions.length} en total`,'success');
+      if(saveData(t)){
+        invalidateHoy();faltan=incompletas(t,d);
+        if(trae)localStorage.removeItem(ILEGIBLE); // ya tiene sus entrenos: no hace falta avisar más
+        ultimoArchivo=`${nombre}: trae ${trae} entrenos${trae?` (${formatDateShort(dias[0])} – ${formatDateShort(dias[trae-1])})`:''}. ${n?`Añadidos ${n}`:'Ya los tenías todos'}${faltan.length?`, ${faltan.length} con más series en la copia`:''}. Total: ${t.sessions.length}.`;
+        showToast(`✅ ${n===1?'1 entreno añadido':n+' entrenos añadidos'} · ${t.sessions.length} en total`,'success');
+      }else ultimoArchivo=`${nombre}: no cabe en el navegador. No se ha cambiado nada.`;
     }catch(err){ultimoArchivo=`${nombre}: no es una copia de GymTracker. No se ha cambiado nada.`;showToast('❌ Archivo inválido','');}
     renderConfig();
+    ofreceCompletar(faltan);
   };
   reader.readAsText(file);
 }
 function confirmClear(){document.getElementById('modalTitle').textContent='¿Borrar todos los datos?';document.getElementById('modalMsg').textContent='Se eliminarán todas las sesiones y registros de peso. Esta acción no se puede deshacer.';document.getElementById('modalConfirmBtn').textContent='Borrar todo';document.getElementById('modalConfirmBtn').onclick=()=>{sinSitio=false;clearTempSession();saveData({sessions:[],weights:[]});localStorage.removeItem(ILEGIBLE);closeModal();showToast('🗑 Datos eliminados');renderConfig();};document.getElementById('modalOverlay').classList.add('open');}
+let alCerrarModal=null; // lo que sigue al cerrarlo, se acepte o no
 function closeModal(){
   document.getElementById('modalOverlay').classList.remove('open');
-  const btn=document.getElementById('modalConfirmBtn');
+  const btn=document.getElementById('modalConfirmBtn'),sigue=alCerrarModal;
   btn.style.background='';btn.style.color='';
+  alCerrarModal=null;if(sigue)sigue();
 }
 function formatDate(d){return d.toISOString().slice(0,10);}
 function formatDateLong(d){return d.toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'long'});}
@@ -2056,15 +2116,10 @@ initBackupDir();
 
 function migrateSessionDows(){
   if(localStorage.getItem('gymtracker_dow_migrated_v4'))return;
-  // Construir mapa label→dow del plan por defecto actual
-  const labelToDow={};
-  Object.entries(DEFAULT_PLAN).forEach(([dow,plan])=>{if(plan.label)labelToDow[plan.label]=parseInt(dow);});
-  labelToDow['Pierna B + Hombros']=6; // cómo se llamaba Pierna B hasta el 29/12/2026
   const data=getData();
   let changed=false;
   data.sessions.forEach(s=>{
-    const newDow=labelToDow[s.label];
-    if(newDow!==undefined&&newDow!==s.dow){s.dow=newDow;changed=true;}
+    if(claveDe(s)!==s.dow){s.dow=claveDe(s);changed=true;}
   });
   if(changed){saveData(data,true);invalidateHoy();}
   guardaLocal('gymtracker_dow_migrated_v4','1');
