@@ -47,6 +47,6 @@ desktop.ini
 *.backup
 *.old
 
-# Datos personales de entrenamiento (si son sensibles)
-# gym_data.json - comentado por si quieres versionarlo
+# Entrenos reales: el repositorio es público
+gym_data.json
 # gymplan.json - comentado por si quieres versionarlo
