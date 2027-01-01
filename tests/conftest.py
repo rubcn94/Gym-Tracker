@@ -19,6 +19,7 @@ import pytest
 from playwright.sync_api import sync_playwright
 
 RAIZ = Path(__file__).resolve().parent.parent
+ESTA = os.environ.get("GYM_VERSION")  # la que se prueba; None es la carpeta tal como está
 PUBLICADA = "973105c"  # la que había en el móvil antes de estos arreglos
 SITIO = "/Gym-Tracker/"  # la misma ruta que en GitHub Pages
 CHART = "https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"
@@ -40,12 +41,12 @@ def archivos(version: str | None) -> dict[str, bytes]:
 
 
 class Servidor(ThreadingHTTPServer):
-    """Hace de GitHub Pages y del CDN. `modo`: bien, error (503), colgado (acepta y no contesta) o sin (corta)."""
+    """Hace de GitHub Pages y del CDN. `modo`: bien, error (503), colgado (acepta y no contesta) o sin (corta). `minutos`: lo que el navegador puede reutilizar sin preguntar."""
     daemon_threads = True
 
     def __init__(self, sitio: dict[str, bytes]):
         super().__init__(("127.0.0.1", 0), Peticion)
-        self.modo, self.pedidos, self.cdn = "bien", [], True
+        self.modo, self.pedidos, self.cdn, self.minutos = "bien", [], True, 10  # como GitHub Pages
         self.casa = f"http://127.0.0.1:{self.server_port}"
         self.publica(sitio)
         threading.Thread(target=self.serve_forever, daemon=True).start()
@@ -87,7 +88,7 @@ class Peticion(BaseHTTPRequestHandler):
         self.send_header("Content-Type", TIPOS[tipo])
         self.send_header("Content-Length", str(len(cuerpo)))
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Cache-Control", "max-age=600")  # como GitHub Pages
+        self.send_header("Cache-Control", f"max-age={self.server.minutos * 60}")
         self.end_headers()
         self.wfile.write(cuerpo)
 
@@ -120,6 +121,8 @@ class Movil:
 
     def fecha(self, dias: int, hora="18:00:00"):
         """Cambia el reloj: `dias` desde HOY."""
+        if not self.ctx.pages:
+            self.ctx.new_page()
         self.ctx.clock.set_system_time(f"{dia(dias)}T{hora}+01:00")
 
 
@@ -180,7 +183,7 @@ def navegador():
 
 @pytest.fixture
 def servidor():
-    s = Servidor(archivos(os.environ.get("GYM_VERSION")))
+    s = Servidor(archivos(ESTA))
     yield s
     s.modo = "sin"
     s.shutdown()

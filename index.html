@@ -328,7 +328,7 @@ window.HR=(function(){
     const sm=summarize(S.samples);S.rec=false;S.owner=null;S.samples=[];
     try{if(S.wake){S.wake.release();S.wake=null;}}catch(e){}
     if(S.sim){S.msg='Simulación detenida (no se guarda)';}
-    else if(sm){const cabe=guardaLocal(key(dow,idx),JSON.stringify(sm));scheduleAutoSave(dow);S.msg=cabe?'Registro guardado en la sesión':'No queda espacio para guardar el registro';}
+    else if(sm){const cabe=guardaLocal(key(dow,idx),JSON.stringify(sm));apuntaExtra(dow,idx,{hr:sm});S.msg=cabe?'Registro guardado en la sesión':'No queda espacio para guardar el registro';}
     else S.msg='Muy pocas lecturas para guardar (mínimo ~10 s)';
     update();
   }
@@ -1004,16 +1004,119 @@ async function autoBackupToFolder(silent) {
     console.warn('Auto-backup failed:', e);
   }
 }
+// --- Sesión a medias: lo que se va apuntando en «Hoy» ---
+// `data`: cada serie, por «ejercicio_serie». `pend`: lo tocado que aún no está en el historial («m_» es la máquina; «x_», km, cinta y pulso).
+// `ejs`: cómo eran los ejercicios al empezarla, para poder guardarla aunque cambie la rutina. `antes`: otra sesión que no se pudo guardar.
+// Al historial pasa solo lo pendiente, y en todo lo demás manda el historial: así no vuelve un dato que ya se corrigió.
+const num=v=>parseFloat(v)||0;
+const conPeso=ex=>(ex.unit==='kg'||ex.unit==='kg+')&&!['core','cardio','movilidad','isometrico'].includes(ex.type);
+const hora=()=>new Date().toTimeString().slice(0,5);
+const suSesion=(data,t)=>data.sessions.find(s=>s.date===t.date&&s.dow===t.dow);
+const mismaSerie=(a,b)=>['kg','reps','value'].every(q=>num(a[q])===num(b[q]))&&!!a.done===!!b.done;
+const mismosEjercicios=t=>{const p=PLAN[t.dow]&&PLAN[t.dow].exercises;return !!p&&p.length===t.ejs.length&&p.every((e,i)=>e.name===t.ejs[i].name);};
 function saveTempSession() { if(tempSession)guardaLocal('gymtracker_temp',JSON.stringify(tempSession)); else localStorage.removeItem('gymtracker_temp'); }
 function clearTempSession() { tempSession=null; localStorage.removeItem('gymtracker_temp'); }
+// La sesión a medias, si es de hoy y la rutina no ha cambiado
+function enCurso(){const t=tempSession;return t&&t.date===formatDate(new Date())&&mismosEjercicios(t)?t:null;}
+// Elegir máquina sin apuntar nada no es una sesión
+function hayPendiente(){const t=tempSession;return !!t&&(!!t.antes||Object.keys(t.pend).some(k=>k[0]!=='m'||Object.keys(t.data).length>0));}
+function ejerciciosDe(dow){
+  return PLAN[dow].exercises.map((ex,i)=>{
+    const e={name:ex.name,type:ex.type,unit:ex.unit,sets:ex.sets},hr=HR.load(dow,i);
+    if(ex.hasKm)e.km=num(localStorage.getItem(`hiit_km_${dow}_${i}`));
+    if(ex.treadmill){const v=getTreadmillVals(ex,i,dow);e.speed=v.speed;e.incline=v.incline;}
+    if(hr)e.hr=hr;
+    return e;
+  });
+}
+// La que toca al apuntar algo en la pantalla de `dow`. Si había otra, antes se guarda lo que le faltara
+function borradorDe(dow){
+  const t=tempSession,date=hoyRenderedOn||formatDate(new Date());
+  if(t&&t.dow===dow&&t.date===date&&mismosEjercicios(t))return t;
+  const antes=hayPendiente()&&!doAutoSave()?t:undefined;
+  tempSession={dow,date,time:hora(),label:PLAN[dow].label,data:{},pend:{},ejs:ejerciciosDe(dow),antes};
+  sincroniza();
+  return tempSession;
+}
+function apunta(dow,clave,valores){
+  const t=borradorDe(dow);
+  if(valores)t.data[clave]={...t.data[clave],...valores};
+  t.pend[clave]=1;t.time=hora();
+  saveTempSession();
+}
+function apuntaExtra(dow,exIdx,extra){Object.assign(borradorDe(dow).ejs[exIdx],extra);apunta(dow,'x_'+exIdx);scheduleAutoSave();}
+// Lo que se haya corregido en Historial o apuntado en otra ventana se ve también aquí
+function sincroniza(){
+  const t=tempSession,s=suSesion(getData(),t);if(!s)return;
+  t.ejs.forEach((e,i)=>{
+    const ex=s.exercises.find(x=>x.name===e.name);if(!ex)return;
+    ex.sets.forEach((x,n)=>{
+      const k=i+'_'+n;
+      if(t.pend[k]||mismaSerie(t.data[k]||{},x))return;
+      t.data[k]=x.value!==undefined?{value:String(x.value||''),done:!!x.done}:{kg:String(x.kg||''),reps:String(x.reps||''),done:!!x.done};
+    });
+    if(MAQUINAS[e.name]&&!t.pend['m_'+i])t.maquinas={...t.maquinas,[i]:ex.maquina};
+  });
+}
+// Pasa a `data` lo pendiente de `t`, con su fecha. Si la sesión no está en el historial, entera
+function aplicaBorrador(data,t){
+  if(t.antes)aplicaBorrador(data,t.antes);
+  const enBlanco=e=>conPeso(e)?{kg:0,reps:0,done:false,unit:e.unit}:{value:0,done:false,unit:e.unit};
+  const extras=(ex,e)=>['km','speed','incline','hr'].forEach(q=>{if(e[q]!==undefined)ex[q]=e[q];});
+  let s=suSesion(data,t),claves=Object.keys(t.pend);
+  const ejercicio=i=>{
+    const e=t.ejs[i];let ex=s.exercises.find(x=>x.name===e.name);
+    if(!ex){ex={name:e.name,type:e.type,unit:e.unit,sets:Array.from({length:e.sets},()=>enBlanco(e))};extras(ex,e);s.exercises.push(ex);}
+    return ex;
+  };
+  if(!s){
+    s={date:t.date,time:'00:00',dow:t.dow,label:t.label,exercises:[]};
+    data.sessions.unshift(s);t.ejs.forEach((e,i)=>ejercicio(i));
+    claves=[...Object.keys(t.data),...Object.keys(t.maquinas||{}).map(i=>'m_'+i)];
+  }
+  claves.forEach(k=>{
+    const[a,b]=k.split('_');
+    if(a==='x')return extras(ejercicio(b),t.ejs[b]);
+    if(a==='m'){const m=(t.maquinas||{})[b];if(m)ejercicio(b).maquina=m;else delete ejercicio(b).maquina;return;}
+    const sets=ejercicio(a).sets,d=t.data[k];
+    while(sets.length<=b)sets.push(enBlanco(t.ejs[a]));
+    const x=sets[b];
+    if(x.value!==undefined)x.value=num(d.value);else{x.kg=num(d.kg);x.reps=num(d.reps);}
+    x.done=!!d.done;
+  });
+  if(t.time)s.time=t.time;
+  data.sessions.sort((a,b)=>b.date.localeCompare(a.date)||b.time.localeCompare(a.time));
+}
+function leeBorrador(){
+  let t;try{t=JSON.parse(localStorage.getItem('gymtracker_temp'));}catch(e){}
+  if(!t||!t.data)return null;
+  if(t.pend)return t;
+  // La dejó la versión anterior, que no anotaba qué faltaba por guardar. Va por la posición del ejercicio: con otra rutina no vale
+  if(planNuevo||!PLAN[t.dow]||!PLAN[t.dow].exercises)return null;
+  const hoy=formatDate(new Date()),sinFecha=!t.date;
+  if(sinFecha)t.date=hoy;
+  const s=suSesion(getData(),t);
+  if(sinFecha&&!s)return null; // no se sabe de qué día es
+  if(!s&&t.date===hoy)t.time=hora();
+  t.label=PLAN[t.dow].label;t.ejs=ejerciciosDe(t.dow);t.pend={};
+  const suyo=i=>s&&s.exercises.find(x=>x.name===t.ejs[i].name);
+  Object.keys(t.data).forEach(k=>{ // solo rellena lo que en el historial está en blanco
+    const[i,n]=k.split('_'),d=t.data[k];
+    if(!t.ejs[i]){delete t.data[k];return;}
+    const x=(suyo(i)||{sets:[]}).sets[n]||{};
+    ['kg','reps','value'].forEach(q=>{if(num(x[q]))d[q]=String(x[q]);});
+    d.done=!!(d.done||x.done);
+    if(!mismaSerie(d,x))t.pend[k]=1;
+  });
+  Object.keys(t.maquinas||{}).forEach(i=>{if(t.ejs[i]&&t.maquinas[i]&&!(suyo(i)||{}).maquina)t.pend['m_'+i]=1;});
+  return t;
+}
 let tempSession=null, currentPage='Hoy', chartInstances={}, editando=null, editingNewSession=null;
 const PAGES_ORDER=['Hoy','Historial','Progreso','Config'];
 let hoyRenderedOn=null, hoyNeedsRender=true; // fecha en que se pintó «Hoy»
 function invalidateHoy(){hoyNeedsRender=true;}
 function goPage(name,swipeDir) {
-  if(currentPage==='Hoy'&&name!=='Hoy'&&autoSaveTimer&&tempSession){
-    clearTimeout(autoSaveTimer);doAutoSave(tempSession.dow);
-  }
+  if(currentPage==='Hoy'&&name!=='Hoy')doAutoSave();
   currentPage=name;
   try{localStorage.setItem('gymtracker_currentPage',name);}catch(e){} // sin espacio se sigue pudiendo cambiar de pestaña
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active','slide-right','slide-left'));
@@ -1023,7 +1126,7 @@ function goPage(name,swipeDir) {
   if(swipeDir){pageEl.classList.add('slide-'+swipeDir);setTimeout(()=>pageEl.classList.remove('slide-right','slide-left'),250);}
   document.querySelectorAll('.nav-btn')[PAGES_ORDER.indexOf(name)].classList.add('active');
   if(name==='Hoy'){
-    if(hoyNeedsRender||hoyRenderedOn!==formatDate(new Date())){renderHoy();hoyNeedsRender=false;}
+    if(hoyNeedsRender||hoyRenderedOn!==formatDate(new Date()))renderHoy();
     else{updateRestTimerUI();}
   }
   if(name==='Historial')renderHistorial();
@@ -1070,14 +1173,14 @@ function guardarElegida(que){sessionStorage.setItem('gymtracker_selectedDay',for
 function sesionElegida(){
   const [fecha,que]=(sessionStorage.getItem('gymtracker_selectedDay')||'').split('|');
   if(fecha===formatDate(new Date()))return que==='lista'?null:parseInt(que);
-  return tempSession?tempSession.dow:null; // sesión a medias de hoy: se sigue por donde iba
+  const t=enCurso();return t?t.dow:null; // sesión a medias de hoy: se sigue por donde iba
 }
 function verLista(){guardarElegida('lista');renderHoy();window.scrollTo(0,0);}
 function elegirSesion(dow){renderHoy(dow);window.scrollTo(0,0);}
 function renderLista(){
-  const data=getData(),grupos=rotacion(data),urge=grupos.find(g=>g.urge);
+  const data=getData(),grupos=rotacion(data),urge=grupos.find(g=>g.urge),t=enCurso();
   let html='<div class="card-title" style="margin:4px 2px 10px">¿Qué toca?</div>';
-  if(tempSession&&PLAN[tempSession.dow]){const p=PLAN[tempSession.dow];html+=`<button class="rot-card" style="border-left-color:${p.color};background:${p.color}20" onclick="elegirSesion(${tempSession.dow})"><div class="rot-main"><div class="rot-name">▶ Seguir con ${p.name}</div><div class="rot-sub">La tienes a medias</div></div></button>`;}
+  if(t){const p=PLAN[t.dow];html+=`<button class="rot-card" style="border-left-color:${p.color};background:${p.color}20" onclick="elegirSesion(${t.dow})"><div class="rot-main"><div class="rot-name">▶ Seguir con ${p.name}</div><div class="rot-sub">La tienes a medias</div></div></button>`;}
   if(urge)html+=`<div class="rot-warn">⚠️ ${urge.sesionesSin} sesiones seguidas sin pierna. Hoy, ${PLAN[urge.toca].name}.</div>`;
   grupos.forEach(g=>g.sesiones.forEach(({k,dias})=>{
     const p=PLAN[k];
@@ -1090,13 +1193,11 @@ function renderLista(){
 function renderHoy(dayOverride) {
   const now=new Date();
 
-  // Si hay un autoguardado pendiente y tempSession activa, ejecutar autoguardado inmediatamente
-  if(autoSaveTimer && tempSession) {
-    clearTimeout(autoSaveTimer);
-    doAutoSave(tempSession.dow);
-  }
-  // Una sesión a medias de otro día ya está en el historial: no se vuelve a sacar marcada
-  if(tempSession&&tempSession.date!==formatDate(now))clearTempSession();
+  // Lo que falte por guardar va al historial con la fecha de su sesión. Una de otro día ya no se vuelve a sacar marcada
+  doAutoSave();
+  if(tempSession&&!enCurso()&&!hayPendiente())clearTempSession();
+  if(enCurso())sincroniza();
+  hoyNeedsRender=false;
 
   if(dayOverride!==undefined)guardarElegida(dayOverride);
   const todayDow=sesionElegida(),plan=PLAN[todayDow],dateStr=formatDate(now);
@@ -1113,12 +1214,12 @@ function renderHoy(dayOverride) {
   if(enLista){page.innerHTML=html;updateRestTimerUI();return;}
   html+=`<div class="warmup-box"><div class="wlabel">🔥 Calentamiento</div><p>${plan.warmup}</p></div>`;
   const data=getData(), existingToday=data.sessions.find(s=>s.date===dateStr&&s.dow===todayDow);
-  const hasTempForToday=tempSession&&tempSession.dow===todayDow;
+  const t=enCurso(),hasTempForToday=!!t&&t.dow===todayDow;
   if(existingToday&&!hasTempForToday){html+=`<div class="card" style="text-align:center;background:#2ed57310;border:1px solid #2ed57340"><div style="font-size:24px;margin-bottom:6px">✅</div><div style="font-size:16px;font-weight:700;color:var(--green)">Sesión completada</div><div style="font-size:13px;color:var(--text2);margin-top:4px">Registrada hoy a las ${existingToday.time}</div></div>`;html+=`<button class="btn-secondary" onclick="editSession(${senala(existingToday)})">✏️ Corregir esta sesión</button>`;}
   else{plan.exercises.forEach((ex,i)=>{html+=renderExerciseInput(ex,i,todayDow,false);});html+=`<div class="autosave-badge" id="autosaveBadge">✓ Guardado automáticamente</div><button class="btn-finish" onclick="saveSession(${todayDow})">💾 Guardar Sesión</button>`;}
   page.innerHTML=html;
   if(typeof HR!=='undefined')HR.update();
-  if(tempSession&&tempSession.dow===todayDow)restoreTempInputs(todayDow);
+  if(hasTempForToday)restoreTempInputs(todayDow);
   updateRestTimerUI();
   // Reiniciar rAF si el timer sigue activo y se paró (p.ej. tras reload)
   if(restTimerState&&restTimerState.running&&!restRafId){
@@ -1170,10 +1271,9 @@ function ponUltimas(nombre,maquina,series,casilla){
 function cambiaMaquina(dow,exIdx){
   const ex=PLAN[dow].exercises[exIdx],m=maquinaDe(`${dow}_${exIdx}`);
   ponUltimas(ex.name,m,ex.sets,(q,s)=>`inp_${q}_${dow}_${exIdx}_${s}`);
-  if(!tempSession||tempSession.dow!==dow)tempSession={dow,date:formatDate(new Date()),data:{}};
-  tempSession.maquinas={...tempSession.maquinas,[exIdx]:m};
-  saveTempSession();
-  if(Object.keys(tempSession.data).length)scheduleAutoSave(dow); // elegir máquina sin apuntar nada no es una sesión
+  const t=borradorDe(dow);
+  t.maquinas={...t.maquinas,[exIdx]:m};
+  apunta(dow,'m_'+exIdx);scheduleAutoSave();
 }
 function cambiaMaquinaNueva(dow,exIdx){
   const ex=PLAN[dow].exercises[exIdx];
@@ -1198,7 +1298,7 @@ function repsText(ex){if(ex&&Array.isArray(ex.cluster)&&ex.cluster.length>1){con
 function renderExerciseInput(ex,idx,dow,small){
   const isWeightEx = ex.unit==='kg' || ex.unit==='kg+';
   const isCoreEx = ex.type==='core' || ex.type==='cardio' || ex.type==='movilidad' || ex.type==='isometrico';
-  const maquina = tempSession&&tempSession.dow===dow&&tempSession.maquinas?tempSession.maquinas[idx]:undefined;
+  const t = enCurso(), maquina = t&&t.dow===dow&&t.maquinas?t.maquinas[idx]:undefined;
   const lastSets = getLastExerciseValues(ex.name,maquina);
 
   let html=`<div class="exercise-block" id="exblock_${idx}"><div class="ex-header"><div class="ex-name">${ex.name}</div><div class="ex-type ${ex.type}">${ex.type}</div></div><div class="ex-prescription">${ex.sets} series · ${repsText(ex)}${ex.rest>0?' · '+formatRest(ex.rest)+' descanso':''}</div>`;
@@ -1259,84 +1359,35 @@ function renderExerciseInput(ex,idx,dow,small){
   if(ex.rest>0){html+=`<div class="rest-timer" id="restbox_${dow}_${idx}"><span id="timerLabel_${dow}_${idx}">Descanso: <b>${formatRest(ex.rest)}</b></span><button id="timerBtn_${dow}_${idx}" style="margin-left:8px;background:var(--accent);border:none;color:#000;padding:10px 16px;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;min-width:90px;min-height:44px;touch-action:manipulation" onclick="handleTimerBtn(${ex.rest},${dow},${idx},event)">⏱ Iniciar</button>${Array.isArray(ex.cluster)&&ex.cluster.length>1?`<button style="margin-left:8px;background:var(--bg2);border:1px solid var(--accent);color:var(--accent);padding:10px 12px;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;min-height:44px;touch-action:manipulation" onclick="startRest(${ex.clusterRest||20},${dow},${idx})">⚡ ${ex.clusterRest||20}s</button>`:''}</div>`;}
   return html+`</div>`;
 }
+// Las casillas de una serie, por lo que apuntan: kg y reps, o value
+function casillas(dow,exIdx,setIdx){
+  const r={};
+  (conPeso(PLAN[dow].exercises[exIdx])?['kg','reps']:['value']).forEach(q=>{const e=document.getElementById(q==='value'?`inp_${dow}_${exIdx}_${setIdx}`:`inp_${q}_${dow}_${exIdx}_${setIdx}`);if(e)r[q]=e;});
+  return r;
+}
+const valoresDe=c=>Object.fromEntries(Object.entries(c).map(([q,e])=>[q,e.value]));
 function onSetChange(dow,exIdx,setIdx){
-  if(!tempSession||tempSession.dow!==dow)tempSession={dow,date:formatDate(new Date()),data:{}};
-  const plan=PLAN[dow],ex=plan.exercises[exIdx];
-  const isWeightEx=(ex.unit==='kg'||ex.unit==='kg+')&&ex.type!=='core'&&ex.type!=='cardio'&&ex.type!=='movilidad'&&ex.type!=='isometrico';
-
-  if(isWeightEx){
-    const kg=document.getElementById(`inp_kg_${dow}_${exIdx}_${setIdx}`)?.value;
-    const reps=document.getElementById(`inp_reps_${dow}_${exIdx}_${setIdx}`)?.value;
-    tempSession.data[`${exIdx}_${setIdx}`]={kg,reps};
-  }else{
-    const val=document.getElementById(`inp_${dow}_${exIdx}_${setIdx}`)?.value;
-    tempSession.data[`${exIdx}_${setIdx}`]={value:val};
-  }
-  saveTempSession();
-  scheduleAutoSave(dow);
+  const clave=`${exIdx}_${setIdx}`,v=valoresDe(casillas(dow,exIdx,setIdx)),d=borradorDe(dow).data[clave];
+  if(d&&Object.keys(v).every(q=>v[q]===(d[q]||'')))return; // al salir de la casilla avisa otra vez de lo mismo
+  apunta(dow,clave,v);
+  scheduleAutoSave();
 }
 function toggleDone(dow,exIdx,setIdx){
   const btn=document.getElementById(`done_${dow}_${exIdx}_${setIdx}`);
-  const plan=PLAN[dow],ex=plan.exercises[exIdx];
-  const isWeightEx=(ex.unit==='kg'||ex.unit==='kg+')&&ex.type!=='core'&&ex.type!=='cardio'&&ex.type!=='movilidad'&&ex.type!=='isometrico';
-
   if(!btn)return;
-  const isDone=btn.classList.toggle('done');
+  const isDone=btn.classList.toggle('done'),suyas=casillas(dow,exIdx,setIdx);
   btn.textContent=isDone?'✓':'○';
-
-  if(isWeightEx){
-    const inpKg=document.getElementById(`inp_kg_${dow}_${exIdx}_${setIdx}`);
-    const inpReps=document.getElementById(`inp_reps_${dow}_${exIdx}_${setIdx}`);
-    if(inpKg)inpKg.classList.toggle('completed',isDone);
-    if(inpReps)inpReps.classList.toggle('completed',isDone);
-  }else{
-    const inp=document.getElementById(`inp_${dow}_${exIdx}_${setIdx}`);
-    if(inp)inp.classList.toggle('completed',isDone);
-  }
-
-  // Guardar tanto el estado done como los valores actuales
-  if(!tempSession||tempSession.dow!==dow)tempSession={dow,date:formatDate(new Date()),data:{}};
-  const key=`${exIdx}_${setIdx}`;
-  if(!tempSession.data[key])tempSession.data[key]={};
-
-  // Guardar valores actuales de los inputs
-  if(isWeightEx){
-    const inpKg=document.getElementById(`inp_kg_${dow}_${exIdx}_${setIdx}`);
-    const inpReps=document.getElementById(`inp_reps_${dow}_${exIdx}_${setIdx}`);
-    tempSession.data[key].kg=inpKg?inpKg.value:'';
-    tempSession.data[key].reps=inpReps?inpReps.value:'';
-  }else{
-    const inp=document.getElementById(`inp_${dow}_${exIdx}_${setIdx}`);
-    tempSession.data[key].value=inp?inp.value:'';
-  }
-
-  tempSession.data[key].done=isDone;
-  saveTempSession();
-
-  // Autoguardado más rápido cuando marcas como done (500ms en vez de 2s)
-  clearTimeout(autoSaveTimer);
-  autoSaveTimer=setTimeout(()=>doAutoSave(dow),500);
+  Object.values(suyas).forEach(e=>e.classList.toggle('completed',isDone));
+  apunta(dow,`${exIdx}_${setIdx}`,{...valoresDe(suyas),done:isDone});
+  scheduleAutoSave(500); // más rápido que al escribir
 }
 function restoreTempInputs(dow){
   if(!tempSession||tempSession.dow!==dow)return;
   Object.keys(tempSession.data).forEach(key=>{
-    const[exIdx,setIdx]=key.split('_');
-    const plan=PLAN[dow],ex=plan.exercises[exIdx];
-    const isWeightEx=(ex.unit==='kg'||ex.unit==='kg+')&&ex.type!=='core'&&ex.type!=='cardio'&&ex.type!=='movilidad'&&ex.type!=='isometrico';
+    const[exIdx,setIdx]=key.split('_'),d=tempSession.data[key],suyas=casillas(dow,exIdx,setIdx);
     const btn=document.getElementById(`done_${dow}_${exIdx}_${setIdx}`);
-    const d=tempSession.data[key];
-
-    if(isWeightEx){
-      const inpKg=document.getElementById(`inp_kg_${dow}_${exIdx}_${setIdx}`);
-      const inpReps=document.getElementById(`inp_reps_${dow}_${exIdx}_${setIdx}`);
-      if(inpKg&&d.kg!==undefined)inpKg.value=d.kg;
-      if(inpReps&&d.reps!==undefined)inpReps.value=d.reps;
-      if(btn&&d.done){btn.classList.add('done');btn.textContent='✓';inpKg?.classList.add('completed');inpReps?.classList.add('completed');}
-    }else{
-      const inp=document.getElementById(`inp_${dow}_${exIdx}_${setIdx}`);
-      if(inp&&d.value!==undefined)inp.value=d.value;
-      if(btn&&d.done){btn.classList.add('done');btn.textContent='✓';inp?.classList.add('completed');}
-    }
+    Object.entries(suyas).forEach(([q,e])=>{if(d[q]!==undefined)e.value=d[q];e.classList.toggle('completed',!!d.done);});
+    if(btn&&d.done){btn.classList.add('done');btn.textContent='✓';}
   });
 }
 function getTreadmillVals(ex,idx,dow){
@@ -1348,11 +1399,11 @@ function saveTreadmill(dow,exIdx){
   const sp=parseFloat(document.getElementById(`inp_speed_${dow}_${exIdx}`)?.value)||0;
   const inc=parseFloat(document.getElementById(`inp_incline_${dow}_${exIdx}`)?.value)||0;
   guardaLocal('treadmill_'+ex.name,JSON.stringify({speed:sp,incline:inc}));
-  scheduleAutoSave(dow);
+  apuntaExtra(dow,exIdx,{speed:sp,incline:inc});
 }
 function saveHIITKm(dow,exIdx,value){
   guardaLocal(`hiit_km_${dow}_${exIdx}`,value);
-  scheduleAutoSave(dow);
+  apuntaExtra(dow,exIdx,{km:num(value)});
 }
 function playBeep(){try{const ctx=new(window.AudioContext||window.webkitAudioContext)();[0,0.25,0.5].forEach(delay=>{const osc=ctx.createOscillator(),gain=ctx.createGain();osc.connect(gain);gain.connect(ctx.destination);osc.type='sine';osc.frequency.value=delay===0.5?1046:880;gain.gain.setValueAtTime(0.6,ctx.currentTime+delay);gain.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+delay+0.18);osc.start(ctx.currentTime+delay);osc.stop(ctx.currentTime+delay+0.2);});}catch(e){}}
 let restTimerState=null; // {secs,dow,exIdx,endTime,pausedRemaining,running,done}
@@ -1502,92 +1553,43 @@ document.addEventListener('visibilitychange',function(){
     }
   }
 });
-// La app se queda abierta de un día para otro: al volver, que «Hoy» sea de hoy
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&currentPage==='Hoy'&&hoyRenderedOn&&hoyRenderedOn!==formatDate(new Date()))renderHoy();});
+// Al volver: se reintenta lo que no se guardó y, si es otro día o ha cambiado algo en otra ventana, se pinta «Hoy» otra vez
+document.addEventListener('visibilitychange',()=>{if(document.hidden)return;doAutoSave();if(currentPage==='Hoy'&&hoyRenderedOn&&(hoyNeedsRender||hoyRenderedOn!==formatDate(new Date())))renderHoy();});
+// Al cambiar de app, bloquear el móvil o cerrar, lo último se guarda ya. En captura, para ir antes que CopiaNube, que sube la copia en ese momento
+document.addEventListener('visibilitychange',()=>{if(document.hidden)doAutoSave();},true);
+window.addEventListener('pagehide',()=>doAutoSave());
+// Otra ventana ha guardado
+window.addEventListener('storage',e=>{
+  if(e.key!==null&&e.key!==STORAGE_KEY&&e.key!=='gymtracker_temp')return;
+  const t=leeBorrador();
+  if(!hayPendiente()&&(!t||!tempSession||t.dow===tempSession.dow))tempSession=t;
+  invalidateHoy();
+  if(!document.hidden&&currentPage==='Hoy'&&!(document.activeElement&&document.activeElement.tagName==='INPUT'))renderHoy();
+});
 let autoSaveTimer=null;
-function scheduleAutoSave(dow){
+function scheduleAutoSave(ms=2000){
   clearTimeout(autoSaveTimer);
-  autoSaveTimer=setTimeout(()=>doAutoSave(dow),2000);
+  autoSaveTimer=setTimeout(doAutoSave,ms);
 }
-function doAutoSave(dow){
-  autoSaveTimer=null;
-  // Si la sesión ya no está en pantalla no hay nada que leer: guardaría ceros encima de lo hecho
-  if(!document.getElementById(`done_${dow}_0_0`))return;
-  const plan=PLAN[dow],now=new Date(),dateStr=formatDate(now),timeStr=now.toTimeString().slice(0,5);
-  const exercises=plan.exercises.map((ex,exIdx)=>{
-    const isWeightEx=(ex.unit==='kg'||ex.unit==='kg+')&&ex.type!=='core'&&ex.type!=='cardio'&&ex.type!=='movilidad'&&ex.type!=='isometrico';
-    const sets=[];
-    for(let s=0;s<ex.sets;s++){
-      const btn=document.getElementById(`done_${dow}_${exIdx}_${s}`);
-      if(isWeightEx){
-        const inpKg=document.getElementById(`inp_kg_${dow}_${exIdx}_${s}`);
-        const inpReps=document.getElementById(`inp_reps_${dow}_${exIdx}_${s}`);
-        sets.push({kg:inpKg?parseFloat(inpKg.value)||0:0,reps:inpReps?parseFloat(inpReps.value)||0:0,done:btn?btn.classList.contains('done'):false,unit:ex.unit});
-      }else{
-        const inp=document.getElementById(`inp_${dow}_${exIdx}_${s}`);
-        sets.push({value:inp?parseFloat(inp.value)||0:0,done:btn?btn.classList.contains('done'):false,unit:ex.unit});
-      }
-    }
-    const exData={name:ex.name,type:ex.type,unit:ex.unit,sets,maquina:maquinaDe(`${dow}_${exIdx}`)};
-    // Guardar km totales si el ejercicio lo requiere
-    if(ex.hasKm){
-      const kmInput=document.getElementById(`inp_km_${dow}_${exIdx}`);
-      exData.km=kmInput?parseFloat(kmInput.value)||0:0;
-    }
-    if(ex.treadmill){
-      const sp=document.getElementById(`inp_speed_${dow}_${exIdx}`),inc=document.getElementById(`inp_incline_${dow}_${exIdx}`);
-      exData.speed=sp?parseFloat(sp.value)||0:ex.treadmill.speed;
-      exData.incline=inc?parseFloat(inc.value)||0:ex.treadmill.incline;
-    }
-    if(typeof HR!=='undefined'){const hrs=HR.load(dow,exIdx);if(hrs)exData.hr=hrs;}
-    return exData;
-  });
-  const session={date:dateStr,time:timeStr,dow,label:plan.label,exercises};
+// Pasa al historial lo que falte. Devuelve false si no ha podido: entonces sigue pendiente
+function doAutoSave(){
+  clearTimeout(autoSaveTimer);autoSaveTimer=null;
+  if(!hayPendiente())return true;
   const data=getData();
-  const existingIdx=data.sessions.findIndex(s=>s.date===dateStr&&s.dow===dow);
-  if(existingIdx>=0){data.sessions[existingIdx]=session;}else{data.sessions.unshift(session);}
-  data.sessions.sort((a,b)=>b.date.localeCompare(a.date)||b.time.localeCompare(a.time));
-  const success = saveData(data); // si no cabe, avisa
+  aplicaBorrador(data,tempSession);
+  if(!saveData(data))return false;
+  tempSession.pend={};delete tempSession.antes;
+  saveTempSession();
   const badge=document.getElementById('autosaveBadge');
-  if(badge && success){badge.classList.add('show');setTimeout(()=>badge.classList.remove('show'),2000);}
+  if(badge){badge.classList.add('show');setTimeout(()=>badge.classList.remove('show'),2000);}
+  return true;
 }
 function saveSession(dow){
-  const plan=PLAN[dow],now=new Date(),dateStr=formatDate(now),timeStr=now.toTimeString().slice(0,5);
-  const exercises=plan.exercises.map((ex,exIdx)=>{
-    const isWeightEx=(ex.unit==='kg'||ex.unit==='kg+')&&ex.type!=='core'&&ex.type!=='cardio'&&ex.type!=='movilidad'&&ex.type!=='isometrico';
-    const sets=[];
-    for(let s=0;s<ex.sets;s++){
-      const btn=document.getElementById(`done_${dow}_${exIdx}_${s}`);
-      if(isWeightEx){
-        const inpKg=document.getElementById(`inp_kg_${dow}_${exIdx}_${s}`);
-        const inpReps=document.getElementById(`inp_reps_${dow}_${exIdx}_${s}`);
-        sets.push({kg:inpKg?parseFloat(inpKg.value)||0:0,reps:inpReps?parseFloat(inpReps.value)||0:0,done:btn?btn.classList.contains('done'):false,unit:ex.unit});
-      }else{
-        const inp=document.getElementById(`inp_${dow}_${exIdx}_${s}`);
-        sets.push({value:inp?parseFloat(inp.value)||0:0,done:btn?btn.classList.contains('done'):false,unit:ex.unit});
-      }
-    }
-    const exData={name:ex.name,type:ex.type,unit:ex.unit,sets,maquina:maquinaDe(`${dow}_${exIdx}`)};
-    // Guardar km totales si el ejercicio lo requiere
-    if(ex.hasKm){
-      const kmInput=document.getElementById(`inp_km_${dow}_${exIdx}`);
-      exData.km=kmInput?parseFloat(kmInput.value)||0:0;
-    }
-    if(ex.treadmill){
-      const sp=document.getElementById(`inp_speed_${dow}_${exIdx}`),inc=document.getElementById(`inp_incline_${dow}_${exIdx}`);
-      exData.speed=sp?parseFloat(sp.value)||0:ex.treadmill.speed;
-      exData.incline=inc?parseFloat(inc.value)||0:ex.treadmill.incline;
-    }
-    if(typeof HR!=='undefined'){const hrs=HR.load(dow,exIdx);if(hrs)exData.hr=hrs;}
-    return exData;
-  });
-  const session={date:dateStr,time:timeStr,dow,label:plan.label,exercises};
-  const data=getData();
-  const existingIdx=data.sessions.findIndex(s=>s.date===dateStr&&s.dow===dow);
-  if(existingIdx>=0){data.sessions[existingIdx]=session;}else{data.sessions.unshift(session);}
-  data.sessions.sort((a,b)=>b.date.localeCompare(a.date)||b.time.localeCompare(a.time));
-  clearTimeout(autoSaveTimer);autoSaveTimer=null;
+  const t=borradorDe(dow),data=getData();
+  t.time=hora();
+  aplicaBorrador(data,t);
   if(!saveData(data))return; // no se ha guardado: la sesión a medias se queda en pantalla
+  clearTimeout(autoSaveTimer);autoSaveTimer=null;
   clearTempSession();
   showToast('✅ Sesión guardada','success');setTimeout(verLista,600);
 }
@@ -1693,24 +1695,25 @@ function confirmDeleteSession(n){ // n: su sitio en `pintadas`
 function deleteSession(n){
   const data=getData(),idx=buscaSesion(data,pintadas[n]);
   if(idx<0)return yaNoEsta();
-  data.sessions.splice(idx,1);
+  const[s]=data.sessions.splice(idx,1);
   if(!saveData(data))return;
+  if(tempSession&&suSesion({sessions:[s]},tempSession)&&!suSesion(data,tempSession))clearTempSession(); // era la que estaba a medias
   invalidateHoy();
   showToast('🗑️ Sesión eliminada','success');
   renderHistorial();
 }
 function editSession(n){
-  if(tempSession&&Object.keys(tempSession.data||{}).length>0){
-    const plan=PLAN[tempSession.dow];
+  const t=enCurso();
+  if(t&&Object.keys(t.data).length>0){
+    const plan=PLAN[t.dow];
     document.getElementById('modalTitle').textContent='Sesión en curso';
     document.getElementById('modalMsg').textContent=`Tienes una sesión de ${plan?plan.label:''} sin guardar. ¿Guardarla antes de editar?`;
     const btn=document.getElementById('modalConfirmBtn');
     btn.textContent='Guardar y editar';
     btn.style.background='var(--accent)';btn.style.color='#000';
     btn.onclick=()=>{
-      if(autoSaveTimer){clearTimeout(autoSaveTimer);autoSaveTimer=null;}
-      doAutoSave(tempSession.dow);
-      closeModal();openEditPage(n);
+      closeModal();
+      if(doAutoSave())openEditPage(n);
     };
     document.getElementById('modalOverlay').classList.add('open');
     return;
@@ -1983,7 +1986,12 @@ function renderConfig(){
   <button class="danger-btn" onclick="confirmClear()">🗑 Borrar todos los datos</button>`;
 }
 function descarga(texto,nombre){const url=URL.createObjectURL(new Blob([texto],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=nombre;a.click();URL.revokeObjectURL(url);}
-function exportData(){descarga(JSON.stringify(getData(),null,2),`gymtracker_backup_${formatDate(new Date())}.json`);showToast('📤 Backup exportado','success');}
+function exportData(){
+  const data=JSON.parse(JSON.stringify(getData()));
+  if(hayPendiente())aplicaBorrador(data,tempSession); // lo que no haya cabido en el navegador también sale
+  descarga(JSON.stringify(data,null,2),`gymtracker_backup_${formatDate(new Date())}.json`);
+  showToast('📤 Backup exportado','success');
+}
 function importData(){document.getElementById('importFile').click();}
 // Importar junta: añade lo que falta y no toca lo que ya hay. Para empezar de cero, antes se borran los datos en Config.
 function juntaDatos(tengo,llega){
@@ -2011,7 +2019,7 @@ function handleImport(e){
   };
   reader.readAsText(file);
 }
-function confirmClear(){document.getElementById('modalTitle').textContent='¿Borrar todos los datos?';document.getElementById('modalMsg').textContent='Se eliminarán todas las sesiones y registros de peso. Esta acción no se puede deshacer.';document.getElementById('modalConfirmBtn').textContent='Borrar todo';document.getElementById('modalConfirmBtn').onclick=()=>{sinSitio=false;saveData({sessions:[],weights:[]});localStorage.removeItem(ILEGIBLE);closeModal();showToast('🗑 Datos eliminados');renderConfig();};document.getElementById('modalOverlay').classList.add('open');}
+function confirmClear(){document.getElementById('modalTitle').textContent='¿Borrar todos los datos?';document.getElementById('modalMsg').textContent='Se eliminarán todas las sesiones y registros de peso. Esta acción no se puede deshacer.';document.getElementById('modalConfirmBtn').textContent='Borrar todo';document.getElementById('modalConfirmBtn').onclick=()=>{sinSitio=false;clearTempSession();saveData({sessions:[],weights:[]});localStorage.removeItem(ILEGIBLE);closeModal();showToast('🗑 Datos eliminados');renderConfig();};document.getElementById('modalOverlay').classList.add('open');}
 function closeModal(){
   document.getElementById('modalOverlay').classList.remove('open');
   const btn=document.getElementById('modalConfirmBtn');
@@ -2024,11 +2032,6 @@ function formatDateShort(str){const d=new Date(str+'T12:00:00');return d.toLocal
 function formatRest(secs){if(secs>=60)return Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0')+' min';return secs+' seg';}
 let toastTimeout;
 function showToast(msg,type,ms=2500){const t=document.getElementById('toast');t.textContent=msg;t.className='toast show'+(type?' '+type:'');clearTimeout(toastTimeout);toastTimeout=setTimeout(()=>{t.className='toast';},ms);}
-try{const t=localStorage.getItem('gymtracker_temp');if(t)tempSession=JSON.parse(t);}catch(e){}
-// Sesión a medias guardada por una versión anterior, sin fecha: es de hoy si está en el historial de hoy
-if(tempSession&&!tempSession.date&&getData().sessions.some(s=>s.date===formatDate(new Date())&&s.dow===tempSession.dow))tempSession.date=formatDate(new Date());
-// La sesión a medias va por la posición del ejercicio: con otro orden, lo apuntado saldría en el que no es. Lo autoguardado sigue en el historial
-if(planNuevo)clearTempSession();
 // Restaurar timer de localStorage si había uno activo
 try{
   const ts=localStorage.getItem('restTimerState');
@@ -2045,6 +2048,8 @@ const savedPage=localStorage.getItem('gymtracker_currentPage')||'Hoy';
 localStorage.removeItem('gymtracker_apikey'); // de cuando la app generaba planes con IA; ya no se usa
 migrateSessionDows();
 if(marcaMaquinasAntiguas(getData()))saveData(getData(),true);
+tempSession=leeBorrador();
+if(!tempSession)clearTempSession();
 goPage(savedPage);
 if(sinSitio||localStorage.getItem(ILEGIBLE))avisaIlegible();
 initBackupDir();
