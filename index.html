@@ -1012,6 +1012,8 @@ const num=v=>parseFloat(v)||0;
 const conPeso=ex=>(ex.unit==='kg'||ex.unit==='kg+')&&!['core','cardio','movilidad','isometrico'].includes(ex.type);
 const hora=()=>new Date().toTimeString().slice(0,5);
 const suSesion=(data,t)=>data.sessions.find(s=>s.date===t.date&&s.dow===t.dow);
+// El ejercicio `i`, aunque en la sesión guardada esté en otro sitio. Primero el suyo, por si alguno sale dos veces el mismo día
+const suEjercicio=(s,nombre,i)=>s.exercises[i]&&s.exercises[i].name===nombre?s.exercises[i]:s.exercises.find(e=>e.name===nombre);
 const mismaSerie=(a,b)=>['kg','reps','value'].every(q=>num(a[q])===num(b[q]))&&!!a.done===!!b.done;
 const mismosEjercicios=t=>{const p=PLAN[t.dow]&&PLAN[t.dow].exercises;return !!p&&p.length===t.ejs.length&&p.every((e,i)=>e.name===t.ejs[i].name);};
 function saveTempSession() { if(tempSession)guardaLocal('gymtracker_temp',JSON.stringify(tempSession)); else localStorage.removeItem('gymtracker_temp'); }
@@ -1049,7 +1051,7 @@ function apuntaExtra(dow,exIdx,extra){Object.assign(borradorDe(dow).ejs[exIdx],e
 function sincroniza(){
   const t=tempSession,s=suSesion(getData(),t);if(!s)return;
   t.ejs.forEach((e,i)=>{
-    const ex=s.exercises.find(x=>x.name===e.name);if(!ex)return;
+    const ex=suEjercicio(s,e.name,i);if(!ex)return;
     ex.sets.forEach((x,n)=>{
       const k=i+'_'+n;
       if(t.pend[k]||mismaSerie(t.data[k]||{},x))return;
@@ -1064,15 +1066,12 @@ function aplicaBorrador(data,t){
   if(t.antes)aplicaBorrador(data,t.antes);
   const enBlanco=e=>conPeso(e)?{kg:0,reps:0,done:false,unit:e.unit}:{value:0,done:false,unit:e.unit};
   const extras=(ex,e)=>['km','speed','incline','hr'].forEach(q=>{if(e[q]!==undefined)ex[q]=e[q];});
+  const nuevo=e=>{const ex={name:e.name,type:e.type,unit:e.unit,sets:Array.from({length:e.sets},()=>enBlanco(e))};extras(ex,e);return ex;};
   let s=suSesion(data,t),claves=Object.keys(t.pend);
-  const ejercicio=i=>{
-    const e=t.ejs[i];let ex=s.exercises.find(x=>x.name===e.name);
-    if(!ex){ex={name:e.name,type:e.type,unit:e.unit,sets:Array.from({length:e.sets},()=>enBlanco(e))};extras(ex,e);s.exercises.push(ex);}
-    return ex;
-  };
+  const ejercicio=i=>{let ex=suEjercicio(s,t.ejs[i].name,i);if(!ex)s.exercises.push(ex=nuevo(t.ejs[i]));return ex;};
   if(!s){
-    s={date:t.date,time:'00:00',dow:t.dow,label:t.label,exercises:[]};
-    data.sessions.unshift(s);t.ejs.forEach((e,i)=>ejercicio(i));
+    s={date:t.date,time:'00:00',dow:t.dow,label:t.label,exercises:t.ejs.map(nuevo)};
+    data.sessions.unshift(s);
     claves=[...Object.keys(t.data),...Object.keys(t.maquinas||{}).map(i=>'m_'+i)];
   }
   claves.forEach(k=>{
@@ -1100,7 +1099,7 @@ function leeBorrador(){
   if(sinFecha&&!s)return null; // no se sabe de qué día es
   if(!s&&t.date===hoy)t.time=hora();
   t.label=PLAN[t.dow].label;t.ejs=ejerciciosDe(t.dow);t.pend={};
-  const suyo=i=>s&&s.exercises.find(x=>x.name===t.ejs[i].name);
+  const suyo=i=>s&&suEjercicio(s,t.ejs[i].name,i);
   Object.keys(t.data).forEach(k=>{ // solo rellena lo que en el historial está en blanco
     const[i,n]=k.split('_'),d=t.data[k];
     if(!t.ejs[i]){delete t.data[k];return;}
@@ -1822,7 +1821,7 @@ function saveEditedSession(){
   if(!session)return yaNoEsta();
   const numero=id=>{const e=document.getElementById(id);return e?parseFloat(e.value)||0:null;};
   JSON.parse(editando.texto).exercises.forEach((antes,exIdx)=>{
-    const ex=session.exercises[exIdx]&&session.exercises[exIdx].name===antes.name?session.exercises[exIdx]:session.exercises.find(e=>e.name===antes.name);
+    const ex=suEjercicio(session,antes.name,exIdx);
     if(!ex)return;
     if(MAQUINAS[ex.name]){
       const m=maquinaDe(`edit_${exIdx}`),era=MAQUINAS[ex.name].includes(antes.maquina)?antes.maquina:undefined;
@@ -2066,8 +2065,8 @@ const masCompleta=(data,clave)=>data.sessions.filter(s=>diaYClave(s)===clave).so
 // Pone en `mia` las series que tiene en blanco y devuelve cuántas. Lo que tenga algo apuntado se queda, y no junta pesos de dos máquinas
 function completa(mia,suya){
   let puestas=0;
-  suya.exercises.forEach(e=>{
-    const ex=mia.exercises.find(x=>x.name===e.name),antes=puestas;
+  suya.exercises.forEach((e,n)=>{
+    const ex=suEjercicio(mia,e.name,n),antes=puestas;
     if(!ex){if(e.sets.some(conDatos)){mia.exercises.push(clon(e));puestas+=e.sets.filter(conDatos).length;}return;}
     if(ex.maquina&&e.maquina&&ex.maquina!==e.maquina)return;
     e.sets.forEach((x,i)=>{

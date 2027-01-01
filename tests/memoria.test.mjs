@@ -154,3 +154,26 @@ test('toques al azar: no se pierde ni se mezcla nada', () => {
   for (let i = desde; i < desde + 150; i++) series += partida(i);
   console.log(`# ${series} series comprobadas`);
 });
+
+test('un ejercicio que sale dos veces el mismo día no se mezcla', () => {
+  const movil = new Movil(pasado(PLAN)), v = new Ventana(movil);
+  v.js(`PLAN[4].exercises.push({...PLAN[4].exercises[0]});renderHoy(4)`);
+  for (const [e, kg] of [[0, 60], [6, 40]]) { v.porId.get(`inp_kg_4_${e}_0`).value = String(kg); v.js(`toggleDone(4,${e},0)`); }
+  v.pasa(600);
+  const kilos = () => movil.datos.sessions[0].exercises.map(x => x.sets[0].kg);
+  assert.deepEqual(kilos(), [60, 0, 0, 0, 0, 0, 40]);
+  v.porId.get('inp_kg_4_6_0').value = '42.5'; v.js('onSetChange(4,6,0);doAutoSave();renderHoy(4)');
+  assert.deepEqual(kilos(), [60, 0, 0, 0, 0, 0, 42.5]);
+  assert.equal(v.porId.get('inp_kg_4_0_0').value, '60');
+});
+
+test('la rutina cambia con una sesión a medias: lo pendiente va a su ejercicio, por el nombre', () => {
+  const movil = new Movil(pasado(PLAN)), v = new Ventana(movil);
+  v.js('renderHoy(4)'); v.porId.get('inp_kg_4_2_1').value = '30'; v.js('toggleDone(4,2,1)'); v.muere();
+  const otra = Object.fromEntries(Object.entries(PLAN).map(([k, p]) => [k, p.exercises ? {...p, exercises: [...p.exercises].reverse()} : p]));
+  movil.claves.set('gymtracker_plan', JSON.stringify(otra));
+  const w = new Ventana(movil), s = movil.datos.sessions[0];
+  assert.deepEqual(s.exercises.map(x => x.name), PLAN[4].exercises.map(x => x.name));
+  assert.deepEqual(s.exercises[2].sets[1], {kg: 30, reps: 9, done: true, unit: 'kg'});
+  assert.equal(w.js('tempSession'), null, 'con otro orden ya no se sigue: saldría en el que no es');
+});

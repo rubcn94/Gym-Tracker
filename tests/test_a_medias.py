@@ -146,7 +146,12 @@ def test_cerrar_justo_tras_la_ultima_serie(movil, como):
     entrena(p, 4, 5)
     p.wait_for_timeout(900)
     marca(p, 4, 1, 2, 47.5, 10)
-    esconde(p) if como == "esconder" else p.close(run_before_unload=True)
+    if como == "esconder":
+        esconde(p)
+    else:
+        movil.ctx.new_page()
+        with p.expect_event("close"):
+            p.close(run_before_unload=True)
     movil.fecha(1)
     q = movil.abre()
     assert len(sesiones(q, dia(1))) == 0
