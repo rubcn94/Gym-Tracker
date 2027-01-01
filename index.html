@@ -131,7 +131,7 @@
     .config-row-sub { font-size: 12px; color: var(--text2); margin-top: 2px; }
     .config-row svg { color: var(--text2); width: 18px; height: 18px; }
     .danger-btn { width: 100%; padding: 14px; background: #ff475715; color: var(--red); font-size: 14px; font-weight: 600; border: 1px solid #ff475730; border-radius: var(--radius); cursor: pointer; margin-top: 8px; }
-    .toast { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%) translateY(20px); background: var(--bg3); border: 1px solid #444; color: var(--text); padding: 12px 20px; border-radius: 20px; font-size: 14px; font-weight: 600; opacity: 0; transition: all 0.3s; z-index: 300; white-space: nowrap; }
+    .toast { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%) translateY(20px); background: var(--bg3); border: 1px solid #444; color: var(--text); padding: 12px 20px; border-radius: 20px; font-size: 14px; font-weight: 600; opacity: 0; transition: all 0.3s; z-index: 300; width: max-content; max-width: calc(100vw - 32px); text-align: center; pointer-events: none; }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
     .toast.success { border-color: var(--green); color: var(--green); }
     .modal-overlay { display: none; position: fixed; inset: 0; background: #000000cc; z-index: 400; align-items: flex-end; justify-content: center; overflow-y: auto; }
@@ -328,7 +328,7 @@ window.HR=(function(){
     const sm=summarize(S.samples);S.rec=false;S.owner=null;S.samples=[];
     try{if(S.wake){S.wake.release();S.wake=null;}}catch(e){}
     if(S.sim){S.msg='Simulación detenida (no se guarda)';}
-    else if(sm){localStorage.setItem(key(dow,idx),JSON.stringify(sm));if(typeof scheduleAutoSave==='function')scheduleAutoSave(dow);S.msg='Registro guardado en la sesión';}
+    else if(sm){const cabe=guardaLocal(key(dow,idx),JSON.stringify(sm));scheduleAutoSave(dow);S.msg=cabe?'Registro guardado en la sesión':'No queda espacio para guardar el registro';}
     else S.msg='Muy pocas lecturas para guardar (mínimo ~10 s)';
     update();
   }
@@ -855,48 +855,72 @@ function getCurrentPhase() { const today=formatDate(new Date()); return PHASES.f
 function daysUntilVacation() { const now=new Date(); now.setHours(0,0,0,0); return Math.max(0,Math.ceil((VACATION_DATE-now)/(1000*60*60*24))); }
 function phaseProgress(phase) { const now=new Date(); now.setHours(0,0,0,0); const s=new Date(phase.start),e=new Date(phase.end); return Math.min(100,Math.max(0,Math.round(((now-s)/(e-s))*100))); }
 // Sistema de almacenamiento local (PWA - sin servidor)
-const STORAGE_KEY = 'gymtracker_data';
-let dataCache = null;
+const STORAGE_KEY = 'gymtracker_data', ILEGIBLE = 'gymtracker_ilegible';
+let dataCache = null, dataTexto = null; // lo último leído y el texto del que salió
+let sinSitio = false; // hay un historial ilegible y no cabe una copia: no se escribe encima
 
+// El historial se relee siempre, porque otra ventana puede haberlo cambiado. Si el texto es el mismo, vale lo ya leído.
+// Quien lo cambie, que lea, cambie solo lo suyo y llame a saveData, todo seguido y sin esperas en medio.
 function getData() {
-  if (dataCache) return dataCache;
-
-  // Cargar desde localStorage
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      const data = JSON.parse(stored);
-      if(!data.sessions) data.sessions = [];
-      if(!data.weights) data.weights = [];
-      dataCache = data;
-      return data;
-    }
-  } catch(e) {
-    console.error('Error cargando datos:', e);
-  }
-
-  // Datos por defecto
-  const defaultData = {sessions: [], weights: []};
-  dataCache = defaultData;
-  return defaultData;
+  const texto = localStorage.getItem(STORAGE_KEY);
+  if (dataCache && texto === dataTexto) return dataCache;
+  let data = null;
+  try { data = JSON.parse(texto || 'null'); } catch(e) {}
+  const lista = x => x === undefined || x === null || Array.isArray(x);
+  const ilegible = !!texto && !(data && typeof data === 'object' && !Array.isArray(data) && lista(data.sessions) && lista(data.weights));
+  if (ilegible) { apartaIlegible(texto); data = null; } else sinSitio = false;
+  if (!data) data = {sessions: [], weights: []};
+  if (!data.sessions) data.sessions = [];
+  if (!data.weights) data.weights = [];
+  dataCache = data;
+  dataTexto = ilegible && !sinSitio ? null : texto;
+  return data;
 }
 
 function saveData(d, silent) {
-  dataCache = d;
-
   // Guardar en localStorage
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(d));
+    if (sinSitio) throw new Error('hay un historial ilegible sin apartar');
+    const texto = JSON.stringify(d);
+    localStorage.setItem(STORAGE_KEY, texto);
+    dataCache = d; dataTexto = texto;
     autoBackupToFolder(true);
     CopiaNube.pronto();
     return true;
   } catch(e) {
     console.error('Error guardando datos:', e);
-    if(!silent) {
-      showToast('⚠️ Error al guardar', '');
-    }
+    dataCache = null; // lo de memoria ya no es lo guardado: la próxima vez se relee
+    if(!silent) avisaSinGuardar();
     return false;
   }
+}
+function avisaSinGuardar(){showToast('⚠️ No se ha guardado: no queda espacio. Exporta una copia en Config','',7000);}
+// Para lo demás que se apunta en el navegador: si no cabe, avisa y deja seguir
+function guardaLocal(clave,valor){try{localStorage.setItem(clave,valor);return true;}catch(e){avisaSinGuardar();return false;}}
+
+// Un historial que no se puede leer no se pisa: se aparta entero con otro nombre y se avisa
+function apartaIlegible(texto) {
+  try {
+    const clave = ILEGIBLE + '_' + Date.now();
+    localStorage.setItem(clave, texto);
+    localStorage.removeItem(STORAGE_KEY);
+    sinSitio = false;
+    localStorage.setItem(ILEGIBLE, clave); // se avisa en cada apertura hasta que se importe una copia o se descargue
+  } catch(e) { sinSitio = localStorage.getItem(STORAGE_KEY) !== null; }
+  setTimeout(avisaIlegible);
+}
+function avisaIlegible() {
+  const texto = localStorage.getItem(sinSitio ? STORAGE_KEY : localStorage.getItem(ILEGIBLE));
+  if (!texto) return;
+  document.getElementById('modalTitle').textContent = '⚠️ No puedo leer tu historial';
+  document.getElementById('modalMsg').textContent = sinSitio
+    ? 'Está guardado tal cual y no voy a escribir encima, pero no queda espacio para apartarlo: mientras tanto no se guarda nada nuevo. Libera espacio en el móvil y vuelve a abrir la app.'
+    : 'Lo he apartado entero, sin borrar nada, y la app empieza vacía. Para recuperar tus entrenos, importa tu última copia en Config.';
+  const btn = document.getElementById('modalConfirmBtn');
+  btn.textContent = 'Descargar lo apartado';
+  btn.style.background = 'var(--accent)'; btn.style.color = '#000';
+  btn.onclick = () => { descarga(texto, `gymtracker_ilegible_${formatDate(new Date())}.txt`); if (!sinSitio) localStorage.removeItem(ILEGIBLE); closeModal(); };
+  document.getElementById('modalOverlay').classList.add('open');
 }
 
 // --- Auto-backup to folder (File System Access API) ---
@@ -980,7 +1004,7 @@ async function autoBackupToFolder(silent) {
     console.warn('Auto-backup failed:', e);
   }
 }
-function saveTempSession() { if(tempSession)localStorage.setItem('gymtracker_temp',JSON.stringify(tempSession)); else localStorage.removeItem('gymtracker_temp'); }
+function saveTempSession() { if(tempSession)guardaLocal('gymtracker_temp',JSON.stringify(tempSession)); else localStorage.removeItem('gymtracker_temp'); }
 function clearTempSession() { tempSession=null; localStorage.removeItem('gymtracker_temp'); }
 let tempSession=null, currentPage='Hoy', chartInstances={}, editingSessionIdx=null, editingNewSession=null;
 const PAGES_ORDER=['Hoy','Historial','Progreso','Config'];
@@ -991,7 +1015,7 @@ function goPage(name,swipeDir) {
     clearTimeout(autoSaveTimer);doAutoSave(tempSession.dow);
   }
   currentPage=name;
-  localStorage.setItem('gymtracker_currentPage',name);
+  try{localStorage.setItem('gymtracker_currentPage',name);}catch(e){} // sin espacio se sigue pudiendo cambiar de pestaña
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active','slide-right','slide-left'));
   document.querySelectorAll('.nav-btn').forEach(b=>b.classList.remove('active'));
   const pageEl=document.getElementById('page'+name);
@@ -1323,11 +1347,11 @@ function saveTreadmill(dow,exIdx){
   const ex=PLAN[dow].exercises[exIdx];
   const sp=parseFloat(document.getElementById(`inp_speed_${dow}_${exIdx}`)?.value)||0;
   const inc=parseFloat(document.getElementById(`inp_incline_${dow}_${exIdx}`)?.value)||0;
-  localStorage.setItem('treadmill_'+ex.name,JSON.stringify({speed:sp,incline:inc}));
+  guardaLocal('treadmill_'+ex.name,JSON.stringify({speed:sp,incline:inc}));
   scheduleAutoSave(dow);
 }
 function saveHIITKm(dow,exIdx,value){
-  localStorage.setItem(`hiit_km_${dow}_${exIdx}`,value);
+  guardaLocal(`hiit_km_${dow}_${exIdx}`,value);
   scheduleAutoSave(dow);
 }
 function playBeep(){try{const ctx=new(window.AudioContext||window.webkitAudioContext)();[0,0.25,0.5].forEach(delay=>{const osc=ctx.createOscillator(),gain=ctx.createGain();osc.connect(gain);gain.connect(ctx.destination);osc.type='sine';osc.frequency.value=delay===0.5?1046:880;gain.gain.setValueAtTime(0.6,ctx.currentTime+delay);gain.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+delay+0.18);osc.start(ctx.currentTime+delay);osc.stop(ctx.currentTime+delay+0.2);});}catch(e){}}
@@ -1523,7 +1547,7 @@ function doAutoSave(dow){
   const existingIdx=data.sessions.findIndex(s=>s.date===dateStr&&s.dow===dow);
   if(existingIdx>=0){data.sessions[existingIdx]=session;}else{data.sessions.unshift(session);}
   data.sessions.sort((a,b)=>b.date.localeCompare(a.date)||b.time.localeCompare(a.time));
-  const success = saveData(data, true); // true = silent (autoguardado)
+  const success = saveData(data); // si no cabe, avisa
   const badge=document.getElementById('autosaveBadge');
   if(badge && success){badge.classList.add('show');setTimeout(()=>badge.classList.remove('show'),2000);}
 }
@@ -1563,7 +1587,8 @@ function saveSession(dow){
   if(existingIdx>=0){data.sessions[existingIdx]=session;}else{data.sessions.unshift(session);}
   data.sessions.sort((a,b)=>b.date.localeCompare(a.date)||b.time.localeCompare(a.time));
   clearTimeout(autoSaveTimer);autoSaveTimer=null;
-  saveData(data);clearTempSession();
+  if(!saveData(data))return; // no se ha guardado: la sesión a medias se queda en pantalla
+  clearTempSession();
   showToast('✅ Sesión guardada','success');setTimeout(verLista,600);
 }
 let calendarMonth=null,selectedCalDate=null;
@@ -1658,7 +1683,7 @@ function confirmDeleteSession(idx){
 function deleteSession(idx){
   const data=getData();
   data.sessions.splice(idx,1);
-  saveData(data);
+  if(!saveData(data))return;
   invalidateHoy();
   showToast('🗑️ Sesión eliminada','success');
   renderHistorial();
@@ -1745,7 +1770,8 @@ function saveEditedSession(){
       if(doneBtn)set.done=doneBtn.classList.contains('done');
     });
   });
-  saveData(data);invalidateHoy();closeEditPage();
+  if(!saveData(data))return;
+  invalidateHoy();closeEditPage();
   showToast('✅ Sesión actualizada','success');
   renderHistorial();
 }
@@ -1799,7 +1825,8 @@ function saveNewSession(){
   const data=getData();
   data.sessions.push(session);
   data.sessions.sort((a,b)=>b.date.localeCompare(a.date)||b.time.localeCompare(a.time));
-  saveData(data);invalidateHoy();
+  if(!saveData(data))return;
+  invalidateHoy();
   editingNewSession=null;
   closeEditPage();
   selectedCalDate=dateStr;
@@ -1836,7 +1863,7 @@ function renderProgreso(){
   if(data.weights.length>=2)renderWeightChart(data);
   if(data.sessions.length>=2){const selectedDay=localStorage.getItem('gymtracker_progressDay')||'2';renderDayChart(data,selectedDay);}
 }
-function saveWeight(){const inp=document.getElementById('weightInput'),kg=parseFloat(inp.value);if(!kg||kg<30||kg>300){showToast('Introduce un peso válido');return;}const data=getData(),today=formatDate(new Date());data.weights=data.weights.filter(w=>w.date!==today);data.weights.push({date:today,kg});data.weights.sort((a,b)=>a.date.localeCompare(b.date));saveData(data);showToast(`⚖️ ${kg} kg guardado`,'success');renderProgreso();}
+function saveWeight(){const inp=document.getElementById('weightInput'),kg=parseFloat(inp.value);if(!kg||kg<30||kg>300){showToast('Introduce un peso válido');return;}const data=getData(),today=formatDate(new Date());data.weights=data.weights.filter(w=>w.date!==today);data.weights.push({date:today,kg});data.weights.sort((a,b)=>a.date.localeCompare(b.date));if(!saveData(data))return;showToast(`⚖️ ${kg} kg guardado`,'success');renderProgreso();}
 function renderWeightChart(data){if(chartInstances.weightChart)chartInstances.weightChart.destroy();const ctx=document.getElementById('weightChart')?.getContext('2d');if(!ctx)return;const points=data.weights.slice(-20);chartInstances.weightChart=new Chart(ctx,{type:'line',data:{labels:points.map(p=>formatDateShort(p.date)),datasets:[{label:'Peso (kg)',data:points.map(p=>p.kg),borderColor:'#e8ff47',backgroundColor:'#e8ff4720',borderWidth:2,pointBackgroundColor:'#e8ff47',pointRadius:5,tension:0.3,fill:true}]},options:{responsive:true,plugins:{legend:{display:false}},scales:{x:{ticks:{color:'#888',font:{size:11}},grid:{color:'#222'}},y:{ticks:{color:'#888',font:{size:11}},grid:{color:'#222'},beginAtZero:false}}}});}
 function selectProgressDay(dow){localStorage.setItem('gymtracker_progressDay',dow);renderProgreso();}
 // --- Progresión: una fila por ejercicio, cada una con su escala. Al tocarla se abre su gráfica ---
@@ -1939,7 +1966,8 @@ function renderConfig(){
   </div>
   <button class="danger-btn" onclick="confirmClear()">🗑 Borrar todos los datos</button>`;
 }
-function exportData(){const data=getData(),blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`gymtracker_backup_${formatDate(new Date())}.json`;a.click();URL.revokeObjectURL(url);showToast('📤 Backup exportado','success');}
+function descarga(texto,nombre){const url=URL.createObjectURL(new Blob([texto],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download=nombre;a.click();URL.revokeObjectURL(url);}
+function exportData(){descarga(JSON.stringify(getData(),null,2),`gymtracker_backup_${formatDate(new Date())}.json`);showToast('📤 Backup exportado','success');}
 function importData(){document.getElementById('importFile').click();}
 // Importar junta: añade lo que falta y no toca lo que ya hay. Para empezar de cero, antes se borran los datos en Config.
 function juntaDatos(tengo,llega){
@@ -1967,7 +1995,7 @@ function handleImport(e){
   };
   reader.readAsText(file);
 }
-function confirmClear(){document.getElementById('modalTitle').textContent='¿Borrar todos los datos?';document.getElementById('modalMsg').textContent='Se eliminarán todas las sesiones y registros de peso. Esta acción no se puede deshacer.';document.getElementById('modalConfirmBtn').textContent='Borrar todo';document.getElementById('modalConfirmBtn').onclick=()=>{saveData({sessions:[],weights:[]});closeModal();showToast('🗑 Datos eliminados');renderConfig();};document.getElementById('modalOverlay').classList.add('open');}
+function confirmClear(){document.getElementById('modalTitle').textContent='¿Borrar todos los datos?';document.getElementById('modalMsg').textContent='Se eliminarán todas las sesiones y registros de peso. Esta acción no se puede deshacer.';document.getElementById('modalConfirmBtn').textContent='Borrar todo';document.getElementById('modalConfirmBtn').onclick=()=>{sinSitio=false;saveData({sessions:[],weights:[]});localStorage.removeItem(ILEGIBLE);closeModal();showToast('🗑 Datos eliminados');renderConfig();};document.getElementById('modalOverlay').classList.add('open');}
 function closeModal(){
   document.getElementById('modalOverlay').classList.remove('open');
   const btn=document.getElementById('modalConfirmBtn');
@@ -1979,7 +2007,7 @@ function formatDateLong2(str){const d=new Date(str+'T12:00:00');return d.toLocal
 function formatDateShort(str){const d=new Date(str+'T12:00:00');return d.toLocaleDateString('es-ES',{day:'numeric',month:'short'});}
 function formatRest(secs){if(secs>=60)return Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0')+' min';return secs+' seg';}
 let toastTimeout;
-function showToast(msg,type){const t=document.getElementById('toast');t.textContent=msg;t.className='toast show'+(type?' '+type:'');clearTimeout(toastTimeout);toastTimeout=setTimeout(()=>{t.className='toast';},2500);}
+function showToast(msg,type,ms=2500){const t=document.getElementById('toast');t.textContent=msg;t.className='toast show'+(type?' '+type:'');clearTimeout(toastTimeout);toastTimeout=setTimeout(()=>{t.className='toast';},ms);}
 try{const t=localStorage.getItem('gymtracker_temp');if(t)tempSession=JSON.parse(t);}catch(e){}
 // Sesión a medias guardada por una versión anterior, sin fecha: es de hoy si está en el historial de hoy
 if(tempSession&&!tempSession.date&&getData().sessions.some(s=>s.date===formatDate(new Date())&&s.dow===tempSession.dow))tempSession.date=formatDate(new Date());
@@ -2002,6 +2030,7 @@ localStorage.removeItem('gymtracker_apikey'); // de cuando la app generaba plane
 migrateSessionDows();
 if(marcaMaquinasAntiguas(getData()))saveData(getData(),true);
 goPage(savedPage);
+if(sinSitio||localStorage.getItem(ILEGIBLE))avisaIlegible();
 initBackupDir();
 
 function migrateSessionDows(){
@@ -2017,7 +2046,7 @@ function migrateSessionDows(){
     if(newDow!==undefined&&newDow!==s.dow){s.dow=newDow;changed=true;}
   });
   if(changed){saveData(data,true);invalidateHoy();}
-  localStorage.setItem('gymtracker_dow_migrated_v4','1');
+  guardaLocal('gymtracker_dow_migrated_v4','1');
 }
 
 // Swipe para cambiar de pestaña
