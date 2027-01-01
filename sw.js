@@ -1,23 +1,27 @@
 // Service Worker para GymTracker PWA
-const CACHE_NAME = 'gymtracker-v29';
-const STATIC_ASSETS = [
-  './manifest.json',
-  './icon-192.png',
-  './icon-512.png',
-  'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js'
-];
+const CACHE_NAME = 'gymtracker-v30';
+const CHART = 'https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js';
+const PAGINA = './index.html';
+const PROPIOS = [PAGINA, './widget.html', './manifest.json', './icon-192.png', './icon-512.png'];
+const ESPERA = 3000; // lo que se espera a la red si ya hay una copia guardada
 
+// Al instalar se guarda la app entera, pedida al servidor y no a la caché del navegador: nada más actualizar ya abre sin cobertura.
+// Si algo de lo propio falla, no se instala y sigue la versión anterior
 self.addEventListener('install', event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(STATIC_ASSETS))
-  );
+  event.waitUntil(caches.open(CACHE_NAME).then(async cache => {
+    await cache.addAll(PROPIOS.map(u => new Request(u, { cache: 'reload' })));
+    // La librería de las gráficas no cambia: vale la que ya tuviera la versión anterior. Sin ella la app funciona
+    const ya = await caches.match(CHART);
+    await (ya ? cache.put(CHART, ya) : cache.add(CHART)).catch(() => {});
+  }));
   self.skipWaiting();
 });
 
+// En este dominio hay más apps: solo se borran las cachés de esta
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(cacheNames =>
-      Promise.all(cacheNames.filter(n => n !== CACHE_NAME).map(n => caches.delete(n)))
+    caches.keys().then(nombres =>
+      Promise.all(nombres.filter(n => n.startsWith('gymtracker-') && n !== CACHE_NAME).map(n => caches.delete(n)))
     )
   );
   self.clients.claim();
@@ -75,35 +79,38 @@ self.addEventListener('notificationclick', event => {
   );
 });
 
+// Las páginas, de la red, para tener siempre la última versión. Si no contesta a tiempo o da error, la guardada;
+// la que llegue tarde se guarda igual y sale en la apertura siguiente
+async function pagina(event, clave) {
+  const cache = await caches.open(CACHE_NAME), guardada = await cache.match(clave);
+  const red = fetch(event.request.url, { cache: 'no-cache', redirect: 'manual' }).then(async r => {
+    if (r.ok) await cache.put(clave, r.clone()).catch(() => {});
+    return r;
+  });
+  if (!guardada) return red;
+  event.waitUntil(red.catch(() => {}));
+  const r = await Promise.race([red.catch(() => null), new Promise(listo => setTimeout(listo, ESPERA))]);
+  return r && (r.ok || r.type === 'opaqueredirect') ? r : guardada;
+}
+
+// Lo demás no cambia dentro de una versión: lo guardado y, si no está, de la red
+async function recurso(request) {
+  const cache = await caches.open(CACHE_NAME), guardado = await cache.match(request);
+  if (guardado) return guardado;
+  // Las gráficas pueden faltar; la página, que espera por ellas, no se puede quedar colgada
+  const r = await (request.url === CHART ? fetch(CHART, { signal: AbortSignal.timeout(ESPERA) }) : fetch(request));
+  if (r.ok) cache.put(request, r.clone()).catch(() => {});
+  return r;
+}
+
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  const isHTML = event.request.mode === 'navigate' ||
-                 url.pathname.endsWith('.html') ||
-                 url.pathname === '/' ||
-                 url.pathname.endsWith('/');
-
-  if (isHTML) {
-    event.respondWith(
-      fetch(event.request)
-        .then(response => {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
-          return response;
-        })
-        .catch(() => caches.match(event.request))
-    );
+  if (url.origin !== location.origin && url.href !== CHART) return;
+  const raiz = url.pathname.endsWith('/');
+  if (event.request.mode === 'navigate' || raiz || url.pathname.endsWith('.html')) {
+    event.respondWith(pagina(event, raiz ? PAGINA : url.pathname));
   } else {
-    event.respondWith(
-      caches.match(event.request).then(response => {
-        if (response) return response;
-        return fetch(event.request).then(res => {
-          if (res && res.status === 200 && res.type === 'basic') {
-            caches.open(CACHE_NAME).then(cache => cache.put(event.request, res.clone()));
-          }
-          return res;
-        });
-      })
-    );
+    event.respondWith(recurso(event.request));
   }
 });

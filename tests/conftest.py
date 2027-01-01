@@ -47,6 +47,7 @@ class Servidor(ThreadingHTTPServer):
     def __init__(self, sitio: dict[str, bytes]):
         super().__init__(("127.0.0.1", 0), Peticion)
         self.modo, self.pedidos, self.cdn, self.minutos = "bien", [], True, 10  # como GitHub Pages
+        self.lento = 0  # segundos que tarda en contestar
         self.casa = f"http://127.0.0.1:{self.server_port}"
         self.publica(sitio)
         threading.Thread(target=self.serve_forever, daemon=True).start()
@@ -72,6 +73,7 @@ class Peticion(BaseHTTPRequestHandler):
             while s.modo == "colgado":
                 time.sleep(0.05)
             return self.connection.close()
+        time.sleep(s.lento)
         if s.modo == "error":
             return self.responde(503, b"<h1>503 no disponible</h1>", ".html")
         if ruta == "/cdn/chart.js":
