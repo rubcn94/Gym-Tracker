@@ -1006,7 +1006,7 @@ async function autoBackupToFolder(silent) {
 }
 function saveTempSession() { if(tempSession)guardaLocal('gymtracker_temp',JSON.stringify(tempSession)); else localStorage.removeItem('gymtracker_temp'); }
 function clearTempSession() { tempSession=null; localStorage.removeItem('gymtracker_temp'); }
-let tempSession=null, currentPage='Hoy', chartInstances={}, editingSessionIdx=null, editingNewSession=null;
+let tempSession=null, currentPage='Hoy', chartInstances={}, editando=null, editingNewSession=null;
 const PAGES_ORDER=['Hoy','Historial','Progreso','Config'];
 let hoyRenderedOn=null, hoyNeedsRender=true; // fecha en que se pintó «Hoy»
 function invalidateHoy(){hoyNeedsRender=true;}
@@ -1114,7 +1114,7 @@ function renderHoy(dayOverride) {
   html+=`<div class="warmup-box"><div class="wlabel">🔥 Calentamiento</div><p>${plan.warmup}</p></div>`;
   const data=getData(), existingToday=data.sessions.find(s=>s.date===dateStr&&s.dow===todayDow);
   const hasTempForToday=tempSession&&tempSession.dow===todayDow;
-  if(existingToday&&!hasTempForToday){html+=`<div class="card" style="text-align:center;background:#2ed57310;border:1px solid #2ed57340"><div style="font-size:24px;margin-bottom:6px">✅</div><div style="font-size:16px;font-weight:700;color:var(--green)">Sesión completada</div><div style="font-size:13px;color:var(--text2);margin-top:4px">Registrada hoy a las ${existingToday.time}</div></div>`;html+=`<button class="btn-secondary" onclick="editSession(${data.sessions.indexOf(existingToday)})">✏️ Corregir esta sesión</button>`;}
+  if(existingToday&&!hasTempForToday){html+=`<div class="card" style="text-align:center;background:#2ed57310;border:1px solid #2ed57340"><div style="font-size:24px;margin-bottom:6px">✅</div><div style="font-size:16px;font-weight:700;color:var(--green)">Sesión completada</div><div style="font-size:13px;color:var(--text2);margin-top:4px">Registrada hoy a las ${existingToday.time}</div></div>`;html+=`<button class="btn-secondary" onclick="editSession(${senala(existingToday)})">✏️ Corregir esta sesión</button>`;}
   else{plan.exercises.forEach((ex,i)=>{html+=renderExerciseInput(ex,i,todayDow,false);});html+=`<div class="autosave-badge" id="autosaveBadge">✓ Guardado automáticamente</div><button class="btn-finish" onclick="saveSession(${todayDow})">💾 Guardar Sesión</button>`;}
   page.innerHTML=html;
   if(typeof HR!=='undefined')HR.update();
@@ -1628,8 +1628,7 @@ function buildCalendarHTML(data){
     html+=`<div id="calDetail">`;
     if(sessionsByDate[selectedCalDate]){
       sessionsByDate[selectedCalDate].forEach(session=>{
-        const globalIdx=data.sessions.findIndex(s=>s.date===session.date&&s.time===session.time);
-        html+=renderSessionCard(session,globalIdx,data);
+        html+=renderSessionCard(session,senala(session),data);
       });
     }
     html+=`<div style="margin-top:8px"><div style="text-align:center;padding:12px;color:var(--text2);font-size:13px">➕ ¿Qué hiciste este día?</div>`;
@@ -1671,24 +1670,36 @@ function calNextMonth(){
   if(calendarMonth.month>11){calendarMonth.month=0;calendarMonth.year++;}
   selectedCalDate=null;renderHistorial();
 }
+// Las sesiones no llevan identificador y su posición cambia al guardar otra. Así que al pintar una se guarda cómo era, y al tocarla se busca esa.
+const pintadas=[];
+function senala(s){return pintadas.push({texto:JSON.stringify(s),date:s.date,dow:s.dow,label:s.label})-1;}
+function buscaSesion(data,ref){
+  const igual=data.sessions.findIndex(s=>JSON.stringify(s)===ref.texto);
+  if(igual>=0)return igual;
+  // Ha cambiado desde que se pintó (la de hoy, al autoguardar): vale si no hay duda de cuál es
+  const suyas=data.sessions.filter(s=>s.date===ref.date&&s.dow===ref.dow&&s.label===ref.label);
+  return suyas.length===1?data.sessions.indexOf(suyas[0]):-1;
+}
+function yaNoEsta(){showToast('⚠️ Esa sesión ha cambiado. Vuelve a abrirla','',4000);invalidateHoy();renderHistorial();}
 function toggleHistory(idx){const el=document.getElementById(`hdetail_${idx}`);if(el)el.classList.toggle('open');}
-function confirmDeleteSession(idx){
-  const data=getData(),session=data.sessions[idx];
+function confirmDeleteSession(n){ // n: su sitio en `pintadas`
+  const session=JSON.parse(pintadas[n].texto);
   document.getElementById('modalTitle').textContent='¿Eliminar sesión?';
   document.getElementById('modalMsg').textContent=`Se eliminará la sesión de ${session.label} del ${formatDateLong2(session.date)} a las ${session.time}. Esta acción no se puede deshacer.`;
   document.getElementById('modalConfirmBtn').textContent='Eliminar';
-  document.getElementById('modalConfirmBtn').onclick=()=>{deleteSession(idx);closeModal();};
+  document.getElementById('modalConfirmBtn').onclick=()=>{deleteSession(n);closeModal();};
   document.getElementById('modalOverlay').classList.add('open');
 }
-function deleteSession(idx){
-  const data=getData();
+function deleteSession(n){
+  const data=getData(),idx=buscaSesion(data,pintadas[n]);
+  if(idx<0)return yaNoEsta();
   data.sessions.splice(idx,1);
   if(!saveData(data))return;
   invalidateHoy();
   showToast('🗑️ Sesión eliminada','success');
   renderHistorial();
 }
-function editSession(idx){
+function editSession(n){
   if(tempSession&&Object.keys(tempSession.data||{}).length>0){
     const plan=PLAN[tempSession.dow];
     document.getElementById('modalTitle').textContent='Sesión en curso';
@@ -1699,16 +1710,17 @@ function editSession(idx){
     btn.onclick=()=>{
       if(autoSaveTimer){clearTimeout(autoSaveTimer);autoSaveTimer=null;}
       doAutoSave(tempSession.dow);
-      closeModal();openEditPage(idx);
+      closeModal();openEditPage(n);
     };
     document.getElementById('modalOverlay').classList.add('open');
     return;
   }
-  openEditPage(idx);
+  openEditPage(n);
 }
-function openEditPage(idx){
-  editingSessionIdx=idx;
-  const data=getData(),session=data.sessions[idx];
+function openEditPage(n){
+  const data=getData(),idx=buscaSesion(data,pintadas[n]),session=data.sessions[idx];
+  if(!session)return yaNoEsta();
+  editando=pintadas[senala(session)];
   let html=`<div style="position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid #222;padding:14px 16px;display:flex;align-items:center;gap:12px"><button onclick="closeEditPage()" style="background:var(--bg2);border:none;color:var(--text);padding:8px 14px;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;flex-shrink:0">← Volver</button><div style="min-width:0"><div style="font-size:15px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${session.label}</div><div style="font-size:12px;color:var(--text2)">${formatDateLong2(session.date)} · ${session.time}</div></div></div><div style="padding:14px 16px 16px">`;
   session.exercises.forEach((ex,exIdx)=>{html+=renderEditExBlock(ex,exIdx,session.dow);});
   html+=`</div><div style="padding:0 16px 32px"><button onclick="saveEditedSession()" style="width:100%;background:var(--accent);border:none;color:#000;padding:16px;border-radius:14px;font-size:16px;font-weight:800;cursor:pointer">💾 Guardar cambios</button></div>`;
@@ -1741,7 +1753,7 @@ function renderEditExBlock(ex,exIdx,dow){
 }
 function closeEditPage(){
   document.getElementById('pageEditSession').style.display='none';
-  editingSessionIdx=null;
+  editando=null;
 }
 function toggleEditDone(exIdx,setIdx){
   const btn=document.getElementById(`edit_done_${exIdx}_${setIdx}`);
@@ -1750,24 +1762,28 @@ function toggleEditDone(exIdx,setIdx){
   btn.classList.toggle('done',!isDone);
   btn.textContent=isDone?'○':'✓';
 }
+// Escribe solo lo que se ha cambiado en la pantalla de corregir; el resto de la sesión se queda como esté guardada
 function saveEditedSession(){
-  if(editingSessionIdx===null)return;
-  const data=getData(),session=data.sessions[editingSessionIdx];
-  session.exercises.forEach((ex,exIdx)=>{
-    if(MAQUINAS[ex.name])ex.maquina=maquinaDe(`edit_${exIdx}`);
-    const hasKgReps=ex.sets[0]&&ex.sets[0].kg!==undefined;
-    ex.sets.forEach((set,setIdx)=>{
-      if(hasKgReps){
-        const inpKg=document.getElementById(`edit_kg_${exIdx}_${setIdx}`);
-        const inpReps=document.getElementById(`edit_reps_${exIdx}_${setIdx}`);
-        if(inpKg)set.kg=parseFloat(inpKg.value)||0;
-        if(inpReps)set.reps=parseFloat(inpReps.value)||0;
-      }else{
-        const inp=document.getElementById(`edit_val_${exIdx}_${setIdx}`);
-        if(inp)set.value=parseFloat(inp.value)||0;
-      }
-      const doneBtn=document.getElementById(`edit_done_${exIdx}_${setIdx}`);
-      if(doneBtn)set.done=doneBtn.classList.contains('done');
+  if(!editando)return;
+  const data=getData(),session=data.sessions[buscaSesion(data,editando)];
+  if(!session)return yaNoEsta();
+  const numero=id=>{const e=document.getElementById(id);return e?parseFloat(e.value)||0:null;};
+  JSON.parse(editando.texto).exercises.forEach((antes,exIdx)=>{
+    const ex=session.exercises[exIdx]&&session.exercises[exIdx].name===antes.name?session.exercises[exIdx]:session.exercises.find(e=>e.name===antes.name);
+    if(!ex)return;
+    if(MAQUINAS[ex.name]){
+      const m=maquinaDe(`edit_${exIdx}`),era=MAQUINAS[ex.name].includes(antes.maquina)?antes.maquina:undefined;
+      if(m!==era){if(m)ex.maquina=m;else delete ex.maquina;}
+    }
+    const campos=antes.sets[0]&&antes.sets[0].kg!==undefined?['kg','reps']:['value'];
+    antes.sets.forEach((era,setIdx)=>{
+      const set=ex.sets[setIdx];if(!set)return;
+      campos.forEach(q=>{
+        const v=numero(`edit_${q==='value'?'val':q}_${exIdx}_${setIdx}`);
+        if(v!==null&&v!==(parseFloat(era[q])||0))set[q]=v;
+      });
+      const b=document.getElementById(`edit_done_${exIdx}_${setIdx}`);
+      if(b&&b.classList.contains('done')!==!!era.done)set.done=b.classList.contains('done');
     });
   });
   if(!saveData(data))return;
@@ -1778,7 +1794,7 @@ function saveEditedSession(){
 function openAddSessionPage(dateStr,clave){
   const dow=parseInt(clave),plan=PLAN[dow];
   if(!plan||!plan.exercises)return;
-  editingSessionIdx=null;editingNewSession={dateStr,dow};
+  editando=null;editingNewSession={dateStr,dow};
   let html=`<div style="position:sticky;top:0;z-index:10;background:var(--bg);border-bottom:1px solid #222;padding:14px 16px;display:flex;align-items:center;gap:12px"><button onclick="closeEditPage()" style="background:var(--bg2);border:none;color:var(--text);padding:8px 14px;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;flex-shrink:0">← Volver</button><div style="min-width:0"><div style="font-size:15px;font-weight:800">${plan.label}</div><div style="font-size:12px;color:var(--text2)">${formatDateLong2(dateStr)} · nueva sesión</div></div></div><div style="padding:14px 16px 16px">`;
   plan.exercises.forEach((ex,exIdx)=>{html+=renderNewExBlock(ex,exIdx,dow);});
   html+=`</div><div style="padding:0 16px 32px"><button onclick="saveNewSession()" style="width:100%;background:var(--accent);border:none;color:#000;padding:16px;border-radius:14px;font-size:16px;font-weight:800;cursor:pointer">💾 Guardar sesión</button></div>`;
