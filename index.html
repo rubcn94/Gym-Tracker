@@ -510,15 +510,6 @@ const DEFAULT_PLAN = {
         "unit": "kg"
       },
       {
-        "name": "Curl femoral sentado",
-        "type": "acabado",
-        "sets": 3,
-        "reps": "10-15",
-        "rest": 60,
-        "unit": "kg",
-        "tip": "Sentado crece más que tumbado, porque la cadera va doblada. Si la máquina está ocupada, tumbado."
-      },
-      {
         "name": "Gemelos",
         "type": "acabado",
         "sets": 2,
@@ -535,6 +526,15 @@ const DEFAULT_PLAN = {
         "rest": 60,
         "unit": "reps",
         "tip": "⇄ Superserie con los gemelos: descansa 60 s después de hacer los dos; la tercera serie va sola. Calidad, no cantidad: en la plancha, codos adelantados y glúteo apretado 20-30 s rinden más que aguantar minutos."
+      },
+      {
+        "name": "Curl femoral sentado",
+        "type": "acabado",
+        "sets": 3,
+        "reps": "10-15",
+        "rest": 60,
+        "unit": "kg",
+        "tip": "Sentado crece más que tumbado, porque la cadera va doblada. Si la máquina está ocupada, tumbado."
       }
     ]
   },
@@ -773,6 +773,24 @@ const DEFAULT_PLAN = {
         "tip": "Arriba del todo, espinilla vertical. Pies más cerca: más cuádriceps; más lejos: más femoral."
       },
       {
+        "name": "Gemelos",
+        "type": "acabado",
+        "sets": 2,
+        "reps": "12-20",
+        "rest": 0,
+        "unit": "kg",
+        "tip": "⇄ Superserie con los abdominales: al acabar pasa directo. De pie con la rodilla estirada y las puntas un poco hacia fuera. Baja hasta el máximo estiramiento. Al fallar, sigue con medias repeticiones desde abajo hasta no poder más."
+      },
+      {
+        "name": "Abdominales",
+        "type": "core",
+        "sets": 3,
+        "reps": "12-15",
+        "rest": 60,
+        "unit": "reps",
+        "tip": "⇄ Superserie con los gemelos: descansa 60 s después de hacer los dos; la tercera serie va sola. Calidad, no cantidad: en la plancha, codos adelantados y glúteo apretado 20-30 s rinden más que aguantar minutos."
+      },
+      {
         "name": "Curl femoral sentado",
         "type": "acabado",
         "sets": 3,
@@ -788,34 +806,18 @@ const DEFAULT_PLAN = {
         "rest": 60,
         "unit": "kg",
         "tip": "Respaldo reclinado hacia atrás. Última serie descendente: al fallo, baja ~30 % el peso y sigue."
-      },
-      {
-        "name": "Gemelos",
-        "type": "acabado",
-        "sets": 2,
-        "reps": "12-20",
-        "rest": 60,
-        "unit": "kg",
-        "tip": "De pie con la rodilla estirada y las puntas un poco hacia fuera. Baja hasta el máximo estiramiento. Al fallar, sigue con medias repeticiones desde abajo hasta no poder más."
-      },
-      {
-        "name": "Abdominales",
-        "type": "core",
-        "sets": 3,
-        "reps": "12-15",
-        "rest": 45,
-        "unit": "reps",
-        "tip": "Calidad, no cantidad: en la plancha, codos adelantados y glúteo apretado 20-30 s rinden más que aguantar minutos."
       }
     ]
   }
 };
-const PLAN_VERSION = 'recomp-2026-12b';
+const PLAN_VERSION = 'recomp-2027-01';
+let planNuevo = false; // true solo la primera vez que se abre la app con una versión nueva del plan
 let PLAN = (() => {
   try {
     const p = localStorage.getItem('gymtracker_plan');
     // Nueva versión del plan: se guarda copia del plan anterior y se usa el nuevo por defecto
     if (localStorage.getItem('gymtracker_plan_version') !== PLAN_VERSION) {
+      planNuevo = true;
       if (p) localStorage.setItem('gymtracker_plan_backup', p);
       localStorage.removeItem('gymtracker_plan');
       localStorage.setItem('gymtracker_plan_version', PLAN_VERSION);
@@ -1981,6 +1983,8 @@ function showToast(msg,type){const t=document.getElementById('toast');t.textCont
 try{const t=localStorage.getItem('gymtracker_temp');if(t)tempSession=JSON.parse(t);}catch(e){}
 // Sesión a medias guardada por una versión anterior, sin fecha: es de hoy si está en el historial de hoy
 if(tempSession&&!tempSession.date&&getData().sessions.some(s=>s.date===formatDate(new Date())&&s.dow===tempSession.dow))tempSession.date=formatDate(new Date());
+// La sesión a medias va por la posición del ejercicio: con otro orden, lo apuntado saldría en el que no es. Lo autoguardado sigue en el historial
+if(planNuevo)clearTempSession();
 // Restaurar timer de localStorage si había uno activo
 try{
   const ts=localStorage.getItem('restTimerState');
